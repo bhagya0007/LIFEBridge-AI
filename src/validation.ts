@@ -99,12 +99,24 @@ export function assemble(raw: unknown, messages: string[], ids: number[]) {
       // Media-only sources preserve AI extractions without inventing chronological roles.
       metas.push({
         id: fact.id,
+        isMedia: true,
         scenes: unique([...fact.scenes, fact.scene]),
         senders: unique([fact.sender]),
         gates: unique([...fact.gates, fact.gate]),
         originalGate: '',
         alternativeGate: '',
+        retractedGates: [],
         counts: unique([...fact.counts, fact.count]),
+        trappedCounts: fact.trapped ? unique([...fact.counts, fact.count]) : [],
+        safeCounts: [],
+        safeChildren: false,
+        trappedChildren: fact.trapped && fact.children,
+        injuryReported: fact.kind === 'medical',
+        waterStoppedRising: fact.kind === 'flood' && fact.statusChanged,
+        roadCleared: false,
+        trappedResolved: false,
+        isHistoricalOnly: fact.stale && !fact.urgent,
+        hasTextUpdateCue: false,
         places: unique([fact.detail]),
         temporalRefs: [],
         negatedRising: false,
@@ -148,12 +160,30 @@ export function assemble(raw: unknown, messages: string[], ids: number[]) {
 
     metas.push({
       id: fact.id,
+      isMedia: false,
       scenes: fact.scenes,
       senders: fact.sender ? [fact.sender] : meta.senders,
       gates: fact.gates,
       originalGate: meta.originalGate,
       alternativeGate: meta.alternativeGate,
+      retractedGates: meta.retractedGates,
       counts: fact.counts,
+      trappedCounts:
+        meta.trappedCounts.length > 0
+          ? meta.trappedCounts
+          : fact.trapped
+            ? fact.counts.filter((c) => !meta.safeCounts.includes(c))
+            : [],
+      safeCounts: meta.safeCounts,
+      safeChildren: meta.safeChildren,
+      trappedChildren:
+        meta.trappedChildren || (fact.trapped && fact.children && !meta.safeChildren),
+      injuryReported: meta.injuryReported || fact.kind === 'medical',
+      waterStoppedRising: meta.waterStoppedRising,
+      roadCleared: meta.roadCleared,
+      trappedResolved: meta.trappedResolved,
+      isHistoricalOnly: meta.isHistoricalOnly && !fact.urgent,
+      hasTextUpdateCue: meta.hasTextUpdateCue,
       places: fact.detail ? [fact.detail] : meta.places,
       temporalRefs: meta.temporalRefs,
       negatedRising: !fact.statusChanged && meta.negatedRising,

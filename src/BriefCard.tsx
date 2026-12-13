@@ -243,7 +243,29 @@ export function BriefCard({
                   {h ? 'लोग' : 'People'}
                 </small>
                 <strong>
-                  {b.counts.length === 1 ? b.counts[0] : b.children ? (h ? 'बच्चे' : 'Children') : u}
+                  {b.trapped
+                    ? b.trappedCounts.length === 1
+                      ? b.trappedCounts[0]
+                      : b.trappedChildren
+                        ? h
+                          ? 'बच्चे'
+                          : 'Children'
+                        : u
+                    : b.counts.length === 1
+                      ? b.counts[0]
+                      : b.children
+                        ? h
+                          ? 'बच्चे'
+                          : 'Children'
+                        : b.safeCounts.length === 1
+                          ? h
+                            ? `${b.safeCounts[0]} सुरक्षित`
+                            : `${b.safeCounts[0]} reported safe`
+                          : b.safeChildren
+                            ? h
+                              ? 'सुरक्षित'
+                              : 'Reported safe'
+                            : u}
                 </strong>
               </div>
             </div>

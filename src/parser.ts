@@ -32,12 +32,24 @@ export type Fact = { id: number; kind: Kind } & Record<(typeof texts)[number], s
 
 export type SourceMeta = {
   id: number
+  isMedia?: boolean
   scenes: string[]
   senders: string[]
   gates: string[]
   originalGate: string
   alternativeGate: string
+  retractedGates: string[]
   counts: string[]
+  trappedCounts: string[]
+  safeCounts: string[]
+  safeChildren: boolean
+  trappedChildren: boolean
+  injuryReported: boolean
+  waterStoppedRising: boolean
+  roadCleared: boolean
+  trappedResolved: boolean
+  isHistoricalOnly: boolean
+  hasTextUpdateCue: boolean
   places: string[]
   temporalRefs: string[]
   negatedRising: boolean
@@ -151,7 +163,7 @@ const historicalPatterns: [RegExp, string][] = [
   ],
   [/\b(?:outdated|archived?)\b/i, 'outdated'],
   [
-    /\bkal\s+(?:paani|pani|baadh|hua|hui|badha|badhi)\b|कल\s+(?:पानी|बाढ़|घटना|हुआ|हुई|बढ़ा|बढ़ी)/i,
+    /\bkal\s+(?:paani|pani|baadh|hua|hui|badha|badhi)\b|कल\s+(?:पानी|बाढ़|घटना|हुआ|हुई|बढ़ा|बढ़ी)|कल\s+[^\n।.!?]*\b(?:थे|था|थी|हुआ|हुई|फँसे)\b|\bkal\s+[^\n।.!?]*\b(?:the|tha|thi|hua|hui|phanse|fanse|were|was)\b/i,
     'yesterday',
   ],
 ]
@@ -325,10 +337,12 @@ export function extractGates(clauses: string[]): {
   originalGate: string
   alternativeGate: string
   correctedGate: string
+  retractedGates: string[]
   isCorrection: boolean
   conflictingClaim: boolean
 } {
   const gates: string[] = []
+  const retractedGates: string[] = []
   let originalGate = ''
   let alternativeGate = ''
   let correctedGate = ''
@@ -379,6 +393,7 @@ export function extractGates(clauses: string[]): {
 
       if (isRetracted) {
         hasRetracted = true
+        if (!retractedGates.includes(first)) retractedGates.push(first)
         continue
       }
 
@@ -410,7 +425,15 @@ export function extractGates(clauses: string[]): {
   }
   if (gates.length > 1) conflictingClaim = true
 
-  return { gates, originalGate, alternativeGate, correctedGate, isCorrection, conflictingClaim }
+  return {
+    gates,
+    originalGate,
+    alternativeGate,
+    correctedGate,
+    retractedGates,
+    isCorrection,
+    conflictingClaim,
+  }
 }
 
 /** Extract reported headcounts (including ranges/alternatives) while ignoring negated counts. */
@@ -468,18 +491,45 @@ export function extractPlaces(normalized: string): string[] {
 type ClaimScan = {
   kind: Kind
   children: boolean
+  trappedChildren: boolean
+  safeChildren: boolean
+  counts: string[]
+  trappedCounts: string[]
+  safeCounts: string[]
   rising: boolean
   trapped: boolean
   blocked: boolean
   needsWater: boolean
+  injuryReported: boolean
   noInjuryReport: boolean
   statusChanged: boolean
+  waterStoppedRising: boolean
+  roadCleared: boolean
+  trappedResolved: boolean
+  hasTextUpdateCue: boolean
+  isHistoricalOnly: boolean
   immediateDanger: boolean
   negatedRising: boolean
   negatedTrapped: boolean
   negatedBlocked: boolean
   negatedFlood: boolean
 }
+
+const safeGroupPattern =
+  /\b(?:safe|rescued|evacuated|unharmed|ok|okay|out of danger|surakshit|bacha liy[ae]|nikal liy[ae])\b|सुरक्षित|बचा लिए|बाहर निकल/i
+
+const injuryReportedPattern =
+  /\b(?:injured|injur(?:y|ies)|hurt|casualt(?:y|ies)|bleeding|fractured?|unconscious|wound(?:ed)?)\b|घायल|खून|बेहोश|चोट/i
+
+const liveClausePattern =
+  /\b(?:right now|currently|now|today|still (?:rising|trapped|stuck|stranded|blocked|flooded|happening)|again|abhi|aaj)\b|\bab\b(?!\s+(?:nahi|nahin|nhi))|अभी|ताज़ा|आज|अब(?!\s+(?:नहीं|नही))/i
+
+const questionNowPattern = /\bis this (?:still |happening )?now\b|\bis it still\b|क्या यह अभी/i
+
+const historicalClausePattern = new RegExp(
+  `${explicitDatePattern.source}|` + historicalPatterns.map(([re]) => re.source).join('|'),
+  'i',
+)
 
 const offerPattern =
   /\b(?:can donate|want to donate|willing to donate|wish to donate|offering|offer of help|can supply|can send food|can provide|happy to help|donate kar sakte|madad kar sakte)\b|दान (?:कर सकते|देना चाहते)|मदद की पेशकश|भेज सकते हैं/i
@@ -509,7 +559,7 @@ const roadBlockedPattern =
   /(?:\b(?:road|street|highway|bridge|lane|route|way|access|sadak|rasta|pul)\b|रास्ता|सड़क|सडक|पुल|मार्ग).{0,22}\b(?:blocked|closed|cut off|impassable|band)\b|\b(?:blocked|closed)\s+(?:road|street|highway|bridge|lane|route)\b|(?:रास्ता|सड़क|सडक|पुल|मार्ग).{0,16}बंद/i
 
 const noInjuryPattern =
-  /\bno (?:reports? of )?injur|\bnobody (?:is |was )?(?:hurt|injured)|\bno one (?:is |was )?(?:hurt|injured)|\bno casualties\b|घायल होने की खबर नहीं|किसी को चोट नहीं|कोई घायल नहीं|\b(?:kisi ko chot nahi|koi ghayal nahi)\b/i
+  /\bno (?:reports? of )?injur|\bnobody (?:is |was )?(?:hurt|injured)|\bno one (?:is |was )?(?:hurt|injured)|\bno casualties\b|घायल होने की खबर नहीं|किसी को चोट नहीं|कोई घायल नहीं|चोट नहीं(?:\s+(?:लगी|आई|है))|\b(?:kisi ko chot nahi|koi ghayal nahi)\b/i
 
 const collisionPattern = /\b(?:accident|crash|collision|overturned|pileup)\b|दुर्घटना|टक्कर|हादसा/i
 
@@ -522,8 +572,8 @@ const medicalPattern =
 const childrenPattern =
   /\b(?:children|kids|child|students|schoolkids|bachch[eao]?)\b|बच्च[ेोा]?|छात्र/i
 
-/** Analyze hazard, relief, negation, and cessation polarity across clauses. */
-function scanClaims(clauses: string[], isStale: boolean): ClaimScan {
+/** Analyze hazard, relief, negation, temporal scope, and predicate-scoped people claims across sentences. */
+function scanClaims(normalized: string, isStale: boolean): ClaimScan {
   let floodPositive = false
   let reliefPositive = false
   let offerPositive = false
@@ -532,166 +582,273 @@ function scanClaims(clauses: string[], isStale: boolean): ClaimScan {
   let medicalPositive = false
 
   let children = false
+  let trappedChildren = false
+  let safeChildren = false
+  const counts: string[] = []
+  const trappedCounts: string[] = []
+  const safeCounts: string[] = []
+  const pushUnique = (arr: string[], val: string) => {
+    if (val && !arr.includes(val)) arr.push(val)
+  }
+
   let rising = false
   let trapped = false
   let blocked = false
   let needsWater = false
+  let injuryReported = false
   let noInjuryReport = false
   let statusChanged = false
+  let waterStoppedRising = false
+  let roadCleared = false
+  let trappedResolved = false
   let immediateDanger = false
+  let hasLiveHazard = false
 
   let negatedRising = false
   let negatedTrapped = false
   let negatedBlocked = false
   let negatedFlood = false
 
-  for (const clause of clauses) {
-    if (noInjuryPattern.test(clause)) {
-      noInjuryReport = true
-    }
+  const sentences = normalized
+    .split(/[।.!?\n;]+/u)
+    .map((s) => s.trim())
+    .filter(Boolean)
 
-    const childMatch = clause.match(childrenPattern)
-    if (childMatch) {
-      const { negated } = isNegatedAround(clause, childMatch.index ?? 0, childMatch[0].length)
-      if (!negated) children = true
-    }
+  for (const sentence of sentences) {
+    const clauses = splitClauses(sentence)
+    const sentenceHasHistorical = historicalClausePattern.test(sentence)
+    const sentenceIsReceiptOnly =
+      /\breceived\b.*today/i.test(sentence) &&
+      !risingPhrasePattern.test(sentence) &&
+      !trappedPattern.test(sentence)
 
-    const needNegated =
-      /\b(?:don['’]?t|do not|doesn['’]?t|does not|not)\s+need\b|\b(?:nahi|nahin)\s+chahiye\b|नहीं चाहिए/i.test(
-        clause,
-      )
-    const hasWaterNeed =
-      !needNegated &&
-      (waterBottleOrDrinkingPattern.test(clause) ||
-        (/\b(?:paani|pani|water)\b|पानी/i.test(clause) &&
-          needPattern.test(clause) &&
-          !risingPhrasePattern.test(clause) &&
-          !/\b(?:paani bhar|pani bhar)\b|पानी भर/i.test(clause)))
-    if (hasWaterNeed) {
-      needsWater = true
-      reliefPositive = true
-    }
-    if (offerPattern.test(clause)) {
-      offerPositive = true
-    } else if (
-      !needNegated &&
-      generalSupplyPattern.test(clause) &&
-      (needPattern.test(clause) || /\b(?:camp|relief)\b|शिविर/i.test(clause))
-    ) {
-      reliefPositive = true
-    }
-
-    const risingMatch =
-      clause.match(risingPhrasePattern) ||
-      (floodContextPattern.test(clause) ? clause.match(/\brising\b/i) : null)
-    if (risingMatch) {
-      const { negated, ceased } = isNegatedAround(
-        clause,
-        risingMatch.index ?? 0,
-        risingMatch[0].length,
-      )
-      if (ceased) {
-        statusChanged = true
-        floodPositive = true
-      } else if (negated) {
-        negatedRising = true
-      } else if (
-        !isStale ||
-        /\b(?:right now|currently|still rising|today|now|again|abhi)\b|अभी बढ़|आज/i.test(clause)
+    // Evaluate whether any clause within THIS sentence declares an active hazard timing cue.
+    let sentenceLive = false
+    for (const c of clauses) {
+      const cLoc = extractLocations([c])
+      const isSenderOnlyClause =
+        cLoc.senders.length > 0 &&
+        cLoc.scenes.length === 0 &&
+        !risingPhrasePattern.test(c) &&
+        !floodContextPattern.test(c) &&
+        !trappedPattern.test(c) &&
+        !roadBlockedPattern.test(c) &&
+        !collisionPattern.test(c) &&
+        !missingPattern.test(c) &&
+        !medicalPattern.test(c) &&
+        !injuryReportedPattern.test(c)
+      if (isSenderOnlyClause) continue
+      if (
+        !historicalClausePattern.test(c) &&
+        !questionNowPattern.test(c) &&
+        !sentenceIsReceiptOnly &&
+        liveClausePattern.test(c)
       ) {
-        rising = true
-        floodPositive = true
-      } else {
-        floodPositive = true
+        sentenceLive = true
+        break
       }
-    } else if (waterCessationPattern.test(clause)) {
-      statusChanged = true
-      floodPositive = true
     }
 
-    const floodMatch = clause.match(floodContextPattern)
-    if (floodMatch) {
-      const { negated, ceased } = isNegatedAround(
-        clause,
-        floodMatch.index ?? 0,
-        floodMatch[0].length,
-      )
-      if (ceased) {
+    for (const clause of clauses) {
+      const clauseHistorical = historicalClausePattern.test(clause)
+      const clauseQuestionsNow = questionNowPattern.test(clause)
+      const clauseLive =
+        sentenceLive && !clauseHistorical && !clauseQuestionsNow && !sentenceIsReceiptOnly
+      const allowActive = (!isStale && !sentenceHasHistorical) || clauseLive
+
+      const hasNoInjuryHere = noInjuryPattern.test(clause)
+      if (hasNoInjuryHere) {
+        noInjuryReport = true
+      } else {
+        const injMatch = clause.match(injuryReportedPattern)
+        if (injMatch) {
+          const { negated } = isNegatedAround(clause, injMatch.index ?? 0, injMatch[0].length)
+          if (!negated) injuryReported = true
+        }
+      }
+
+      const needNegated =
+        /\b(?:don['’]?t|do not|doesn['’]?t|does not|not)\s+need\b|\b(?:nahi|nahin)\s+chahiye\b|नहीं चाहिए/i.test(
+          clause,
+        )
+      const hasWaterNeed =
+        !needNegated &&
+        (waterBottleOrDrinkingPattern.test(clause) ||
+          (/\b(?:paani|pani|water)\b|पानी/i.test(clause) &&
+            needPattern.test(clause) &&
+            !risingPhrasePattern.test(clause) &&
+            !/\b(?:paani bhar|pani bhar)\b|पानी भर/i.test(clause)))
+      if (hasWaterNeed) {
+        needsWater = true
+        reliefPositive = true
+      }
+      if (offerPattern.test(clause)) {
+        offerPositive = true
+      } else if (
+        !needNegated &&
+        generalSupplyPattern.test(clause) &&
+        (needPattern.test(clause) || /\b(?:camp|relief)\b|शिविर/i.test(clause))
+      ) {
+        reliefPositive = true
+      }
+
+      const risingMatch =
+        clause.match(risingPhrasePattern) ||
+        (floodContextPattern.test(clause) ? clause.match(/\brising\b/i) : null)
+      if (risingMatch) {
+        const { negated, ceased } = isNegatedAround(
+          clause,
+          risingMatch.index ?? 0,
+          risingMatch[0].length,
+        )
+        if (ceased) {
+          waterStoppedRising = true
+          statusChanged = true
+          floodPositive = true
+        } else if (negated) {
+          negatedRising = true
+        } else if (allowActive) {
+          rising = true
+          floodPositive = true
+          hasLiveHazard = true
+        } else {
+          floodPositive = true
+        }
+      } else if (waterCessationPattern.test(clause)) {
+        waterStoppedRising = true
         statusChanged = true
         floodPositive = true
-      } else if (negated) {
-        negatedFlood = true
-      } else {
-        floodPositive = true
       }
-    }
 
-    const trappedMatch = clause.match(trappedPattern)
-    if (trappedMatch) {
-      const { negated, ceased } = isNegatedAround(
-        clause,
-        trappedMatch.index ?? 0,
-        trappedMatch[0].length,
+      const floodMatch = clause.match(floodContextPattern)
+      if (floodMatch) {
+        const { negated, ceased } = isNegatedAround(
+          clause,
+          floodMatch.index ?? 0,
+          floodMatch[0].length,
+        )
+        if (ceased) {
+          waterStoppedRising = true
+          statusChanged = true
+          floodPositive = true
+        } else if (negated) {
+          negatedFlood = true
+        } else {
+          floodPositive = true
+        }
+      }
+
+      let trappedPositiveHere = false
+      const trappedMatch = clause.match(trappedPattern)
+      if (trappedMatch) {
+        const { negated, ceased } = isNegatedAround(
+          clause,
+          trappedMatch.index ?? 0,
+          trappedMatch[0].length,
+        )
+        if (ceased) {
+          trappedResolved = true
+          statusChanged = true
+        } else if (negated) {
+          negatedTrapped = true
+        } else {
+          trapped = true
+          trappedPositiveHere = true
+          if (allowActive) hasLiveHazard = true
+        }
+      }
+
+      const blockedMatch = clause.match(roadBlockedPattern)
+      if (blockedMatch) {
+        const { negated, ceased } = isNegatedAround(
+          clause,
+          blockedMatch.index ?? 0,
+          blockedMatch[0].length,
+        )
+        if (ceased) {
+          roadCleared = true
+          statusChanged = true
+        } else if (negated) {
+          negatedBlocked = true
+        } else {
+          blocked = true
+        }
+      }
+
+      const collisionMatch = clause.match(collisionPattern)
+      if (collisionMatch) {
+        const { negated } = isNegatedAround(
+          clause,
+          collisionMatch.index ?? 0,
+          collisionMatch[0].length,
+        )
+        if (!negated) {
+          collisionPositive = true
+          if (allowActive) hasLiveHazard = true
+        }
+      }
+
+      const missingMatch = clause.match(missingPattern)
+      if (missingMatch) {
+        const { negated } = isNegatedAround(clause, missingMatch.index ?? 0, missingMatch[0].length)
+        if (!negated) {
+          missingPositive = true
+          if (allowActive) hasLiveHazard = true
+        }
+      }
+
+      let medicalPositiveHere = false
+      if (!hasNoInjuryHere) {
+        const medicalMatch = clause.match(medicalPattern)
+        if (medicalMatch) {
+          const { negated } = isNegatedAround(
+            clause,
+            medicalMatch.index ?? 0,
+            medicalMatch[0].length,
+          )
+          if (!negated) {
+            medicalPositive = true
+            medicalPositiveHere = true
+            if (allowActive) hasLiveHazard = true
+          }
+        }
+      }
+
+      if (/\bimmediate danger\b|आपात/i.test(clause)) {
+        const match = clause.match(/\bimmediate danger\b|आपात/i)!
+        const { negated } = isNegatedAround(clause, match.index ?? 0, match[0].length)
+        if (!negated) {
+          immediateDanger = true
+          if (allowActive) hasLiveHazard = true
+        }
+      }
+
+      // Associate extracted counts and children with the clause predicate (safe vs. trapped/affected).
+      const clauseCounts = extractCounts([clause])
+      const childMatch = clause.match(childrenPattern)
+      const hasChildrenHere = Boolean(
+        childMatch && !isNegatedAround(clause, childMatch.index ?? 0, childMatch[0].length).negated,
       )
-      if (ceased) {
-        statusChanged = true
-      } else if (negated) {
-        negatedTrapped = true
+      const isSafeHere =
+        safeGroupPattern.test(clause) && !trappedPositiveHere && !medicalPositiveHere
+
+      if (isSafeHere) {
+        for (const c of clauseCounts) pushUnique(safeCounts, c)
+        if (hasChildrenHere) safeChildren = true
       } else {
-        trapped = true
+        for (const c of clauseCounts) pushUnique(counts, c)
+        if (hasChildrenHere) children = true
+        if (trappedPositiveHere) {
+          for (const c of clauseCounts) pushUnique(trappedCounts, c)
+          if (hasChildrenHere) trappedChildren = true
+        }
       }
-    }
-
-    const blockedMatch = clause.match(roadBlockedPattern)
-    if (blockedMatch) {
-      const { negated, ceased } = isNegatedAround(
-        clause,
-        blockedMatch.index ?? 0,
-        blockedMatch[0].length,
-      )
-      if (ceased) {
-        statusChanged = true
-      } else if (negated) {
-        negatedBlocked = true
-      } else {
-        blocked = true
-      }
-    }
-
-    const collisionMatch = clause.match(collisionPattern)
-    if (collisionMatch) {
-      const { negated } = isNegatedAround(
-        clause,
-        collisionMatch.index ?? 0,
-        collisionMatch[0].length,
-      )
-      if (!negated) collisionPositive = true
-    }
-
-    const missingMatch = clause.match(missingPattern)
-    if (missingMatch) {
-      const { negated } = isNegatedAround(clause, missingMatch.index ?? 0, missingMatch[0].length)
-      if (!negated) missingPositive = true
-    }
-
-    if (!noInjuryPattern.test(clause)) {
-      const medicalMatch = clause.match(medicalPattern)
-      if (medicalMatch) {
-        const { negated } = isNegatedAround(clause, medicalMatch.index ?? 0, medicalMatch[0].length)
-        if (!negated) medicalPositive = true
-      }
-    }
-
-    if (/\bimmediate danger\b|आपात/i.test(clause)) {
-      const match = clause.match(/\bimmediate danger\b|आपात/i)!
-      const { negated } = isNegatedAround(clause, match.index ?? 0, match[0].length)
-      if (!negated) immediateDanger = true
     }
   }
 
   const hasActiveEmergency =
     trapped || rising || collisionPositive || missingPositive || medicalPositive
-  const postFloodRelief = statusChanged && !rising && !trapped && reliefPositive
+  const postFloodRelief = waterStoppedRising && !rising && !trapped && reliefPositive
   const kind: Kind =
     offerPositive && !hasActiveEmergency
       ? 'offer'
@@ -709,15 +866,28 @@ function scanClaims(clauses: string[], isStale: boolean): ClaimScan {
                   ? 'relief'
                   : 'other'
 
+  const isHistoricalOnly = (isStale || false) && !hasLiveHazard && !rising
+
   return {
     kind,
     children,
+    trappedChildren,
+    safeChildren,
+    counts,
+    trappedCounts,
+    safeCounts,
     rising,
     trapped,
     blocked,
     needsWater,
+    injuryReported,
     noInjuryReport,
     statusChanged,
+    waterStoppedRising,
+    roadCleared,
+    trappedResolved,
+    hasTextUpdateCue: hasLiveHazard,
+    isHistoricalOnly,
     immediateDanger,
     negatedRising,
     negatedTrapped,
@@ -726,31 +896,25 @@ function scanClaims(clauses: string[], isStale: boolean): ClaimScan {
   }
 }
 
-/** Parse one text source into structured Fact and multi-candidate SourceMeta. */
+/** Parse one text source into structured Fact and predicate-scoped SourceMeta. */
 export function analyzeMessage(text: string, id: number): ParsedMessage {
   const normalized = normalizeInput(text)
   const clauses = splitClauses(normalized)
   const temporal = extractTemporal(normalized)
   const locations = extractLocations(clauses)
   const gateInfo = extractGates(clauses)
-  const counts = extractCounts(clauses)
   const places = extractPlaces(normalized)
-  const claims = scanClaims(clauses, temporal.stale)
+  const claims = scanClaims(normalized, temporal.stale)
 
   const uncertain =
     uncertaintyPattern.test(normalized) ||
     gateInfo.conflictingClaim ||
     gateInfo.gates.length > 1 ||
-    counts.length > 1 ||
+    claims.counts.length > 1 ||
     locations.scenes.length > 1
 
-  const hasCurrentUpdate =
-    claims.rising ||
-    /\b(?:right now|currently|still trapped|still stuck|still rising|abhi bhi)\b|अभी (?:भी|बढ़)|ताज़ा/i.test(
-      normalized,
-    )
   const urgent =
-    (!temporal.stale || hasCurrentUpdate) &&
+    (!temporal.stale || claims.hasTextUpdateCue) &&
     (claims.trapped ||
       claims.rising ||
       ['collision', 'medical', 'missing'].includes(claims.kind) ||
@@ -762,12 +926,12 @@ export function analyzeMessage(text: string, id: number): ParsedMessage {
     scene: locations.scenes.length === 1 ? locations.scenes[0] : '',
     sender: locations.senders.length === 1 ? locations.senders[0] : '',
     gate: gateInfo.correctedGate || (gateInfo.gates.length === 1 ? gateInfo.gates[0] : ''),
-    count: counts.length === 1 ? counts[0] : '',
+    count: claims.counts.length === 1 ? claims.counts[0] : '',
     date: temporal.dates[0] ?? '',
     detail: places[0] ?? '',
     scenes: locations.scenes,
     gates: gateInfo.gates,
-    counts,
+    counts: claims.counts,
     dates: temporal.dates,
     urgent,
     correction: gateInfo.isCorrection,
@@ -784,12 +948,24 @@ export function analyzeMessage(text: string, id: number): ParsedMessage {
 
   const meta: SourceMeta = {
     id,
+    isMedia: false,
     scenes: locations.scenes,
     senders: locations.senders,
     gates: gateInfo.gates,
     originalGate: gateInfo.originalGate,
     alternativeGate: gateInfo.alternativeGate,
-    counts,
+    retractedGates: gateInfo.retractedGates,
+    counts: claims.counts,
+    trappedCounts: claims.trappedCounts,
+    safeCounts: claims.safeCounts,
+    safeChildren: claims.safeChildren,
+    trappedChildren: claims.trappedChildren,
+    injuryReported: claims.injuryReported,
+    waterStoppedRising: claims.waterStoppedRising,
+    roadCleared: claims.roadCleared,
+    trappedResolved: claims.trappedResolved,
+    isHistoricalOnly: temporal.stale && !urgent,
+    hasTextUpdateCue: claims.hasTextUpdateCue,
     places,
     temporalRefs: temporal.temporalRefs,
     negatedRising: claims.negatedRising,

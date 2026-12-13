@@ -58,7 +58,9 @@ export function combine(facts: Fact[], messages: string[], metas: SourceMeta[] =
   const temporalRefs = unique(metas.flatMap((m) => m.temporalRefs))
 
   const kinds = [...new Set(facts.map((f) => f.kind).filter((k) => k !== 'other'))]
-  const kind: Kind = kinds.length === 1 ? kinds[0] : 'other'
+  const complementaryFloodRelief =
+    kinds.length === 2 && kinds.includes('flood') && kinds.includes('relief') && scenes.length <= 1
+  const kind: Kind = kinds.length === 1 ? kinds[0] : complementaryFloodRelief ? 'flood' : 'other'
   const some = (k: (typeof flags)[number]) => facts.some((f) => f[k])
 
   const rising = some('rising')
@@ -69,11 +71,41 @@ export function combine(facts: Fact[], messages: string[], metas: SourceMeta[] =
   const hasNegBlocked = metas.some((m) => m.negatedBlocked)
   const hasNegFlood = metas.some((m) => m.negatedFlood)
 
+  const safeCounts = unique(metas.flatMap((m) => m.safeCounts))
+  const safeChildren = metas.some((m) => m.safeChildren)
+  const trappedCounts = unique(
+    facts.flatMap((f, idx) =>
+      metas[idx]?.trappedCounts?.length
+        ? metas[idx].trappedCounts
+        : f.trapped && metas[idx]?.isMedia
+          ? [...f.counts, f.count]
+          : [],
+    ),
+  )
+  const trappedChildren =
+    metas.some((m) => m.trappedChildren) ||
+    facts.some((f, idx) => Boolean(f.trapped && f.children && metas[idx]?.isMedia))
+
+  const injuryReported = metas.some((m) => m.injuryReported) || kinds.includes('medical')
+  const noInjuryReport = some('noInjuryReport')
+  const injuryConflict = injuryReported && noInjuryReport
+
+  const waterStoppedRising =
+    metas.some((m) => m.waterStoppedRising) ||
+    facts.some((f, idx) => Boolean(metas[idx]?.isMedia && f.kind === 'flood' && f.statusChanged))
+  const roadCleared = metas.some((m) => m.roadCleared)
+  const trappedResolved = metas.some((m) => m.trappedResolved)
+  const waterStatusConflict = rising && waterStoppedRising
+  const roadStatusConflict = blocked && roadCleared
+
   const polarityConflict =
     (rising && hasNegRising) ||
     (trapped && hasNegTrapped) ||
     (blocked && hasNegBlocked) ||
-    (kinds.includes('flood') && hasNegFlood)
+    (kinds.includes('flood') && hasNegFlood) ||
+    waterStatusConflict ||
+    roadStatusConflict ||
+    injuryConflict
 
   const cleaned = messages
     .map((m) =>
@@ -86,45 +118,56 @@ export function combine(facts: Fact[], messages: string[], metas: SourceMeta[] =
     )
     .filter(Boolean)
 
-  // Determine chronological gate roles strictly from explicit replacement text or multi-message correction.
+  // Determine chronological gate roles strictly from explicit replacement text or text retraction cues.
   let originalGate = metas.map((m) => m.originalGate).find(Boolean) || ''
   let corrected = metas.map((m) => m.alternativeGate).find(Boolean) || ''
 
   if (!originalGate && !corrected && facts.length > 1) {
-    let corrIdx = -1
-    for (let i = facts.length - 1; i >= 0; i--) {
-      if (facts[i].correction && (facts[i].gate || facts[i].gates.length)) {
-        corrIdx = i
-        break
-      }
-    }
-    if (corrIdx > 0) {
-      const corrFact = facts[corrIdx]
+    for (let i = 0; i < facts.length; i++) {
+      const corrFact = facts[i]
+      const corrMeta = metas[i]
+      if (corrMeta?.isMedia || !corrFact.correction) continue
       const corrCandidates = unique([...corrFact.gates, corrFact.gate])
-      const earlierCandidates = unique(
+      if (corrCandidates.length !== 1) continue
+      const candidateAlt = corrCandidates[0]
+      const retracted = corrMeta?.retractedGates ?? []
+      const explicitPrev =
+        retracted.find((g) => g !== candidateAlt && gates.includes(g)) ||
         facts
-          .slice(0, corrIdx)
-          .filter((f) => !f.correction)
-          .flatMap((f) => [...f.gates, f.gate]),
-      )
-      if (corrCandidates.length === 1 && earlierCandidates.length >= 1) {
-        const candidateAlt = corrCandidates[0]
-        const candidateOrig = earlierCandidates.find((g) => g !== candidateAlt) || ''
-        if (candidateOrig) {
-          originalGate = candidateOrig
-          corrected = candidateAlt
-        }
+          .filter(
+            (_, j) =>
+              j !== i &&
+              !metas[j]?.isMedia &&
+              /\b(?:pehle|first|earlier|initially|previous)\b|पहले|पिछले/i.test(
+                messages[facts[j].id - 1] || '',
+              ),
+          )
+          .flatMap((f) => [...f.gates, f.gate])
+          .find((g) => g !== candidateAlt) ||
+        ''
+      if (explicitPrev) {
+        originalGate = explicitPrev
+        corrected = candidateAlt
+        break
       }
     }
   }
 
-  if (!originalGate && !corrected && gates.length === 1 && facts.some((f) => f.correction)) {
+  if (
+    !originalGate &&
+    !corrected &&
+    gates.length === 1 &&
+    facts.some((f, idx) => f.correction && !metas[idx]?.isMedia)
+  ) {
     corrected = gates[0]
   }
 
   const uncertain = some('uncertain') || gates.length > 1 || counts.length > 1 || scenes.length > 1
   const stale = some('stale') || dates.length > 0 || temporalRefs.length > 0
   const statusChanged = some('statusChanged')
+  const urgent = facts.some(
+    (f, idx) => (f.urgent || f.rising || (f.trapped && !f.stale)) && !metas[idx]?.isHistoricalOnly,
+  )
 
   return {
     facts,
@@ -135,25 +178,36 @@ export function combine(facts: Fact[], messages: string[], metas: SourceMeta[] =
     senders,
     gates,
     counts,
+    trappedCounts,
+    safeCounts,
+    safeChildren,
+    trappedChildren,
+    injuryReported,
+    injuryConflict,
+    waterStoppedRising,
+    roadCleared,
+    trappedResolved,
+    waterStatusConflict,
+    roadStatusConflict,
     dates,
     places,
     temporalRefs,
     scene: scenes.length === 1 ? scenes[0] : '',
     sender: senders.length === 1 ? senders[0] : '',
     repeated: unique(cleaned).length < cleaned.length,
-    urgent: some('urgent') || rising || facts.some((f) => f.trapped && !f.stale),
+    urgent,
     rising,
     trapped,
     children: some('children'),
     needsWater: some('needsWater'),
     blocked,
-    noInjuryReport: some('noInjuryReport'),
+    noInjuryReport,
     uncertain,
     stale,
     statusChanged,
-    negatedRising: !rising && !statusChanged && hasNegRising,
+    negatedRising: !rising && !waterStoppedRising && hasNegRising,
     negatedTrapped: !trapped && hasNegTrapped,
-    negatedBlocked: !blocked && hasNegBlocked,
+    negatedBlocked: !blocked && !roadCleared && hasNegBlocked,
     negatedFlood: !kinds.includes('flood') && hasNegFlood,
     polarityConflict,
     originalGate,
@@ -182,17 +236,51 @@ export function title(b: Brief, h: boolean) {
 }
 
 export function summary(b: Brief, h: boolean) {
-  if (b.kinds.length > 1) {
+  const isFloodReliefPair =
+    b.kinds.length === 2 &&
+    b.kinds.includes('flood') &&
+    b.kinds.includes('relief') &&
+    b.scenes.length <= 1
+  if (b.kinds.length > 1 && !isFloodReliefPair) {
     return h
       ? 'अलग-अलग घटनाओं का ज़िक्र है। हर स्रोत जाँचें।'
       : 'Several incident types were mentioned. Check each source separately.'
   }
 
+  if (b.stale && !b.urgent) {
+    if (b.trapped) {
+      return b.trappedChildren
+        ? h
+          ? 'पिछले समय या पुराने संदेश में बच्चों के फँसे होने का ज़िक्र है; वर्तमान स्थिति की पुष्टि नहीं हुई है।'
+          : 'Past or dated reports mention children were stranded; current conditions remain unconfirmed.'
+        : h
+          ? 'पिछले समय या पुराने संदेश में लोगों के फँसे होने का ज़िक्र है; वर्तमान स्थिति की पुष्टि नहीं हुई है।'
+          : 'Past or dated reports mention people were stranded; current conditions remain unconfirmed.'
+    }
+    if (b.kind === 'flood') {
+      return h
+        ? 'पिछले समय या पुरानी तारीख की बाढ़ का ज़िक्र है; वर्तमान स्थिति की पुष्टि नहीं हुई है।'
+        : 'Past or dated flooding was mentioned; current conditions remain unconfirmed.'
+    }
+    return h
+      ? 'पिछले समय या पुराने संदेश का ज़िक्र है; वर्तमान स्थिति की पुष्टि नहीं हुई है।'
+      : 'Past or dated report; current conditions remain unconfirmed.'
+  }
+
   const pos: string[] = []
-  if (b.rising) pos.push(h ? 'पानी बढ़ रहा है' : 'water is rising')
+  if (b.waterStatusConflict) {
+    pos.push(
+      h
+        ? 'पहले पानी बढ़ने की बात कही गई थी, जबकि एक अपडेट में पानी बढ़ना रुकने की बात कही गई है'
+        : 'water was earlier reported rising, while an update reports water is no longer rising',
+    )
+  } else if (b.rising) {
+    pos.push(h ? 'पानी बढ़ रहा है' : 'water is rising')
+  }
+
   if (b.trapped) {
     pos.push(
-      b.facts.some((f) => f.trapped && f.children)
+      b.trappedChildren
         ? h
           ? 'बच्चों के फँसे होने की सूचना है'
           : 'children may be stranded'
@@ -201,21 +289,42 @@ export function summary(b: Brief, h: boolean) {
           : 'people may be stranded',
     )
   }
-  if (b.blocked) pos.push(h ? 'रास्ता बंद है' : 'the road is blocked')
-  if (b.noInjuryReport) pos.push(h ? 'चोट की सूचना नहीं मिली है' : 'no injuries have been reported')
+  if (b.blocked && !b.roadStatusConflict) {
+    pos.push(h ? 'रास्ता बंद है' : 'the road is blocked')
+  } else if (b.roadStatusConflict) {
+    pos.push(
+      h
+        ? 'रास्ता बंद होने और खुलने के परस्पर विरोधी दावे हैं'
+        : 'conflicting reports on whether the road is blocked or cleared',
+    )
+  }
+
+  if (b.injuryConflict) {
+    pos.push(
+      h
+        ? 'चोट लगने की सूचना है, साथ ही चोट न होने का विरोधी दावा भी है'
+        : 'injuries were reported alongside a conflicting no-injury claim',
+    )
+  } else if (b.injuryReported) {
+    pos.push(h ? 'घायल होने की सूचना है' : 'injuries have been reported')
+  } else if (b.noInjuryReport) {
+    pos.push(h ? 'चोट की सूचना नहीं मिली है' : 'no injuries have been reported')
+  }
+
   if (b.needsWater) pos.push(h ? 'पीने के पानी की ज़रूरत है' : 'drinking water is needed')
 
   const obs: string[] = []
-  if (b.statusChanged && !b.rising) {
-    obs.push(
-      b.kind === 'flood'
-        ? h
-          ? 'पानी अब नहीं बढ़ रहा बताया गया है'
-          : 'water is reported as no longer rising'
-        : h
-          ? 'स्थिति बदलने की सूचना है'
-          : 'the situation is reported to have changed',
-    )
+  if (b.waterStoppedRising && !b.rising) {
+    obs.push(h ? 'पानी अब नहीं बढ़ रहा बताया गया है' : 'water is reported as no longer rising')
+  }
+  if (b.roadCleared && !b.blocked) {
+    obs.push(h ? 'रास्ता अब खुला बताया गया है' : 'the road is reported no longer blocked')
+  }
+  if (b.trappedResolved && !b.trapped) {
+    obs.push(h ? 'अब कोई फँसा नहीं बताया गया है' : 'people are reported no longer stranded')
+  }
+  if (b.statusChanged && !b.waterStoppedRising && !b.roadCleared && !b.trappedResolved) {
+    obs.push(h ? 'स्थिति बदलने की सूचना है' : 'the situation is reported to have changed')
   }
   if (b.negatedTrapped) obs.push(h ? 'कोई फँसा नहीं बताया गया है' : 'no one is reported trapped')
   if (b.negatedRising)
@@ -229,12 +338,6 @@ export function summary(b: Brief, h: boolean) {
     if (h) return 'संदेश के अनुसार ' + combined.join(' और ') + '।'
     const verb = pos.length ? 'suggest' : 'state that'
     return `Sources ${verb} ` + new Intl.ListFormat('en').format(combined) + '.'
-  }
-
-  if (b.kind === 'flood' && b.stale) {
-    return h
-      ? 'पिछले समय या पुरानी तारीख की बाढ़ का ज़िक्र है; वर्तमान स्थिति की पुष्टि नहीं हुई है।'
-      : 'Past or dated flooding was mentioned; current conditions remain unconfirmed.'
   }
 
   return {
@@ -281,13 +384,30 @@ export function warning(b: Brief, h: boolean) {
   if (b.dates.length > 1) {
     out.push((h ? 'अलग-अलग तारीखें — ' : 'Dates differ — ') + b.dates.join(' / '))
   }
-  if (b.kinds.length > 1) {
+  if (
+    b.kinds.length > 1 &&
+    !(
+      b.kinds.length === 2 &&
+      b.kinds.includes('flood') &&
+      b.kinds.includes('relief') &&
+      b.scenes.length <= 1
+    )
+  ) {
     out.push(
       b.kinds.map((k) => labels[k][+h]).join(' / ') +
         (h ? '। एक ही घटना है या नहीं, जाँचें।' : '. Check if these refer to one event.'),
     )
   }
-  if (b.polarityConflict) {
+  if (b.waterStatusConflict) {
+    out.push(
+      h
+        ? 'जल स्तर की जानकारी में बदलाव/विरोधाभास है — पहले पानी बढ़ने और बाद में न बढ़ने की बात कही गई है।'
+        : 'Water-level status changed or conflicts — rising water was reported alongside an update that water is no longer rising.',
+    )
+  }
+  if (b.injuryConflict) {
+    out.push(h ? 'चोट को लेकर स्रोतों में विरोधाभास है।' : 'Sources give conflicting injury claims.')
+  } else if (b.polarityConflict && !b.waterStatusConflict) {
     out.push(
       h
         ? 'खतरे की स्थिति को लेकर स्रोतों में विरोधाभास है।'
@@ -328,7 +448,7 @@ export function urgencyReason(b: Brief, h: boolean): string {
     const reasons: string[] = []
     if (b.trapped) {
       reasons.push(
-        b.children
+        b.trappedChildren
           ? h
             ? 'बच्चों के फँसे होने की सूचना'
             : 'children possibly stranded'
@@ -511,6 +631,19 @@ export function evidenceItems(fact: Fact, meta: SourceMeta | undefined, h: boole
       fact.children && (h ? 'बच्चे' : 'Children'),
     ]
   }
+  if (meta?.safeCounts?.length || meta?.safeChildren) {
+    peopleItems.push(
+      meta.safeCounts?.length === 1 && meta.safeChildren
+        ? h
+          ? `सुरक्षित बताए गए: ${meta.safeCounts[0]} बच्चे`
+          : `Reported safe: ${meta.safeCounts[0]} children`
+        : meta.safeCounts?.length
+          ? (h ? 'सुरक्षित बताए गए: ' : 'Reported safe: ') + meta.safeCounts.join(' / ')
+          : h
+            ? 'बच्चे सुरक्षित बताए गए'
+            : 'Children reported safe',
+    )
+  }
 
   const items: Array<string | false | undefined> = [
     fact.kind !== 'other' && labels[fact.kind][+h],
@@ -524,7 +657,14 @@ export function evidenceItems(fact: Fact, meta: SourceMeta | undefined, h: boole
       meta.temporalRefs.length > 0 &&
       (h ? 'समय संकेत: ' : 'Timeframe: ') + meta.temporalRefs.join(', '),
     fact.rising && (h ? 'पानी बढ़ रहा है' : 'Rising water'),
+    meta?.waterStoppedRising &&
+      (h ? 'पानी अब नहीं बढ़ रहा (स्थिति बदली)' : 'Water no longer rising (changed)'),
+    meta?.roadCleared && (h ? 'रास्ता अब खुला (स्थिति बदली)' : 'Road cleared / no longer blocked'),
+    meta?.trappedResolved && (h ? 'फँसे न होने की सूचना (स्थिति बदली)' : 'Reported no longer trapped'),
     fact.statusChanged &&
+      !meta?.waterStoppedRising &&
+      !meta?.roadCleared &&
+      !meta?.trappedResolved &&
       (fact.kind === 'flood'
         ? h
           ? 'पानी अब नहीं बढ़ रहा (स्थिति बदली)'
@@ -538,6 +678,7 @@ export function evidenceItems(fact: Fact, meta: SourceMeta | undefined, h: boole
     fact.blocked && (h ? 'रास्ता बंद' : 'Road blocked'),
     meta?.negatedBlocked && (h ? 'रास्ता बंद नहीं' : 'Road not blocked'),
     meta?.negatedFlood && (h ? 'बाढ़ नहीं बताई गई' : 'No flooding reported'),
+    meta?.injuryReported && (h ? 'घायल / चोट की सूचना' : 'Injury reported'),
     fact.noInjuryReport && (h ? 'चोट की सूचना नहीं' : 'No reports of injuries'),
     fact.needsWater && (h ? 'पीने का पानी चाहिए' : 'Needs drinking water'),
     fact.correction && (h ? 'सुधार' : 'Correction'),
@@ -595,25 +736,76 @@ export function actionPlan(b: Brief, role: Role, h: boolean): string[] {
   }
 
   const reported: string[] = []
-  if (b.trapped) {
-    if (b.counts.length === 1 && b.children) {
+  if (b.stale && !b.urgent) {
+    if (b.trapped) {
       reported.push(
-        h ? `${b.counts[0]} बच्चे फँसे बताए गए हैं` : `${b.counts[0]} children are reportedly stranded`,
+        b.trappedChildren
+          ? h
+            ? 'पिछले समय या पुराने संदेश में बच्चों के फँसे होने का ज़िक्र था (वर्तमान स्थिति की पुष्टि करें)'
+            : 'an earlier or outdated report mentioned children were stranded — verify current conditions'
+          : h
+            ? 'पिछले समय या पुराने संदेश में लोगों के फँसे होने का ज़िक्र था (वर्तमान स्थिति की पुष्टि करें)'
+            : 'an earlier or outdated report mentioned people were stranded — verify current conditions',
       )
-    } else if (b.counts.length === 1) {
+    } else if (b.kind === 'flood') {
       reported.push(
-        h ? `${b.counts[0]} लोग फँसे बताए गए हैं` : `${b.counts[0]} people are reportedly stranded`,
+        h
+          ? 'पिछले समय या पुराने संदेश में बाढ़ का ज़िक्र था (वर्तमान स्थिति की पुष्टि करें)'
+          : 'an earlier or outdated report mentioned flooding — verify current conditions',
       )
-    } else if (b.children) {
-      reported.push(h ? 'बच्चों के फँसे होने की सूचना है' : 'children are reportedly stranded')
-    } else {
-      reported.push(h ? 'लोगों के फँसे होने की सूचना है' : 'people are reportedly stranded')
+    }
+  } else {
+    if (b.trapped) {
+      if (b.trappedCounts.length === 1 && b.trappedChildren) {
+        reported.push(
+          h
+            ? `${b.trappedCounts[0]} बच्चे फँसे बताए गए हैं`
+            : `${b.trappedCounts[0]} children are reportedly stranded`,
+        )
+      } else if (b.trappedCounts.length === 1) {
+        reported.push(
+          h
+            ? `${b.trappedCounts[0]} लोग फँसे बताए गए हैं`
+            : `${b.trappedCounts[0]} people are reportedly stranded`,
+        )
+      } else if (b.trappedChildren) {
+        reported.push(h ? 'बच्चों के फँसे होने की सूचना है' : 'children are reportedly stranded')
+      } else {
+        reported.push(h ? 'लोगों के फँसे होने की सूचना है' : 'people are reportedly stranded')
+      }
+    }
+    if (b.waterStatusConflict) {
+      reported.push(
+        h
+          ? 'पहले पानी बढ़ने की बात थी, पर बाद के अपडेट में पानी बढ़ना रुकना बताया गया है'
+          : 'water was earlier reported rising alongside an update that water stopped rising',
+      )
+    } else if (b.rising) {
+      reported.push(h ? 'पानी बढ़ रहा है' : 'rising water is reported')
     }
   }
-  if (b.rising) reported.push(h ? 'पानी बढ़ रहा है' : 'rising water is reported')
-  if (b.blocked) reported.push(h ? 'मुख्य रास्ता बंद बताया गया है' : 'blocked access is reported')
+  if (b.blocked && !b.roadStatusConflict)
+    reported.push(h ? 'मुख्य रास्ता बंद बताया गया है' : 'blocked access is reported')
+  if (b.roadStatusConflict) {
+    reported.push(
+      h
+        ? 'रास्ता बंद और खुला होने के विरोधी दावे हैं'
+        : 'conflicting reports on whether the road is blocked or cleared',
+    )
+  } else if (b.roadCleared && !b.blocked) {
+    reported.push(h ? 'रास्ता अब खुला बताया गया है' : 'the road is reported no longer blocked')
+  }
+  if (b.injuryConflict) {
+    reported.push(
+      h
+        ? 'चोट लगने और चोट न होने दोनों के विरोधी दावे हैं'
+        : 'injuries were reported alongside a conflicting no-injury claim',
+    )
+  } else if (b.injuryReported) {
+    reported.push(h ? 'घायल होने की सूचना है' : 'injuries have been reported')
+  }
   if (b.needsWater) reported.push(h ? 'पीने के पानी की ज़रूरत है' : 'drinking water is needed')
-  if (b.statusChanged && !b.rising) {
+  if (b.waterStoppedRising && !b.rising) {
     reported.push(h ? 'पानी अब नहीं बढ़ रहा बताया गया है' : 'water is reported as no longer rising')
   }
 
@@ -732,6 +924,12 @@ export function draft(
     if (warning(b, h)) a.push(warning(b, h))
     if (site.trim()) a.push((h ? 'मेरी जानकारी — ' : 'My clarification — ') + site.trim())
     if (extra.trim()) a.push(extra.trim())
+  } else if (b.stale) {
+    a.push(
+      h
+        ? 'संदेश पुराना हो सकता है; वर्तमान स्थिति की पुष्टि करें।'
+        : 'Report may be outdated; check current conditions.',
+    )
   } else if (warning(b, h)) {
     a.push(h ? 'विवरण जाँचना बाकी है।' : 'Some details still need checking.')
   }
@@ -777,12 +975,20 @@ export const resources = [
 ]
 
 export function recommended(b: Brief) {
+  const activeFloodSupported =
+    b.kind === 'flood' ||
+    (b.kinds.includes('flood') &&
+      !b.kinds.some((k) => ['collision', 'missing', 'medical', 'offer'].includes(k)) &&
+      b.scenes.length <= 1)
+  const reliefSupported = ['offer', 'relief'].includes(b.kind) || b.kinds.includes('relief')
   return resources.filter(
     (_, i) =>
       i === 0 ||
-      (i === 1 && b.kind === 'flood') ||
-      (i === 2 && b.scene === 'Delhi' && b.kind === 'flood') ||
-      (i === 3 && b.scene === 'Ghaziabad' && (b.children || b.kind === 'missing')) ||
-      (i === 4 && ['offer', 'relief'].includes(b.kind)),
+      (i === 1 && activeFloodSupported) ||
+      (i === 2 && b.scene === 'Delhi' && activeFloodSupported) ||
+      (i === 3 &&
+        b.scene === 'Ghaziabad' &&
+        (b.trappedChildren || b.children || b.kind === 'missing')) ||
+      (i === 4 && reliefSupported),
   )
 }

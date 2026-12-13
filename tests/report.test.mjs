@@ -1311,3 +1311,79 @@ test('Phase 6 judge robustness: sender phrasing variants, numeric ranges with an
   assert.equal(punctRepeat.repeated, true)
   assert.deepEqual(punctRepeat.counts, ['2'])
 })
+
+test('Phase 6.1: R1-R9 bilingual EN/HI/Hinglish, single/multi-message, and reversed-order regression checks', () => {
+  // R1 same-message & Hindi/Hinglish: safe children never label unspecified trapped group.
+  for (const msgs of [
+    ['Three children are safe at school, and people are trapped in Delhi.'],
+    ['तीन बच्चे स्कूल में सुरक्षित हैं। दिल्ली में कुछ लोग फँसे हैं।'],
+    ['Teen bachche school mein surakshit hain.', 'Delhi mein log phanse hain.'],
+  ]) {
+    const b = localBrief(msgs)
+    assert.equal(b.trapped, true)
+    assert.equal(b.metas[0].safeChildren, true)
+    assert.doesNotMatch(urgencyReason(b, false), /children possibly stranded/i)
+    assert.doesNotMatch(actionPlan(b, 'remote', false).join(' '), /3 children.*stranded/i)
+    assert.doesNotMatch(actionPlan(b, 'remote', true).join(' '), /3 बच्चे फँसे/)
+  }
+
+  // Positive control: trapped children still attributed cleanly.
+  const posCtrl = localBrief(['Three children are trapped in Delhi.'])
+  assert.equal(posCtrl.trapped, true)
+  assert.deepEqual(posCtrl.trappedCounts, ['3'])
+  assert.equal(posCtrl.metas[0].trappedChildren, true)
+  assert.match(urgencyReason(posCtrl, false), /children possibly stranded/i)
+  assert.match(
+    actionPlan(posCtrl, 'remote', false).join(' '),
+    /3 children are reportedly stranded/i,
+  )
+
+  // R2 cross-message & Hindi conflicting injury claims stay visible without disclosing gates publicly.
+  const hiInj = localBrief(['गेट 2 पर किसी को चोट नहीं है। गेट 4 पर दुर्घटना में एक व्यक्ति घायल है।'])
+  assert.equal(hiInj.kind, 'collision')
+  assert.equal(hiInj.urgent, true)
+  assert.equal(hiInj.injuryConflict, true)
+  assert.match(summary(hiInj, true), /चोट लगने की सूचना.*विरोधी/)
+  assert.doesNotMatch(draft(hiInj, false, false, 'remote', '', ''), /Gate [24]/i)
+
+  // R3 / R4 / R9 in Hindi & Hinglish.
+  const hiOld = localBrief([
+    'मैं अभी गाज़ियाबाद में हूँ। कल दिल्ली में तीन बच्चे स्कूल के पास फँसे थे। यह पुराना संदेश है।',
+  ])
+  assert.equal(hiOld.stale, true)
+  assert.equal(hiOld.urgent, false)
+  assert.match(summary(hiOld, true), /पिछले समय|पुराने संदेश/)
+
+  const hiNowTrap = localBrief(['कल बाढ़ आई थी। अब गेट 2 के पास तीन बच्चे फँसे हैं।'])
+  assert.equal(hiNowTrap.trapped, true)
+  assert.equal(hiNowTrap.urgent, true)
+
+  const hinglishNowTrap = localBrief([
+    'Kal baadh aayi thi. Ab gate 2 ke paas 3 bachche phanse hain.',
+  ])
+  assert.equal(hinglishNowTrap.trapped, true)
+  assert.equal(hinglishNowTrap.urgent, true)
+
+  // R5 / R6 condition-specific cessation across Hindi & reversed message order.
+  const hiWaterUpdate = localBrief(['अपडेट: पानी अब नहीं बढ़ रहा है।', 'स्कूल के पास पानी बढ़ रहा है।'])
+  assert.equal(hiWaterUpdate.waterStatusConflict, true)
+  assert.match(summary(hiWaterUpdate, true), /पानी बढ़ना रुकने|नहीं बढ़ रहा/)
+  assert.match(warning(hiWaterUpdate, true), /जल स्तर/)
+
+  const hiRoadOpen = localBrief(['रास्ता अब खुला है। सड़क अब बंद नहीं है।'])
+  assert.equal(hiRoadOpen.blocked, false)
+  assert.equal(hiRoadOpen.waterStoppedRising, false)
+  assert.doesNotMatch(actionPlan(hiRoadOpen, 'remote', true).join(' '), /पानी अब नहीं बढ़/)
+
+  // R7 reversed order & Hindi keep flood resources for same Delhi incident, while multi-city stays separate.
+  const splitHiRev = localBrief([
+    'दिल्ली में इसी स्कूल में पीने के पानी की बोतलें चाहिए।',
+    'दिल्ली में स्कूल के पास बाढ़ का पानी बढ़ रहा है। तीन बच्चे फँसे हैं।',
+  ])
+  assert.ok(recommended(splitHiRev).some((r) => r.origin === 'NDMA Sachet'))
+  assert.ok(recommended(splitHiRev).some((r) => r.number === '1077'))
+
+  const diffCities = localBrief(['Floodwater rising in Mumbai.', 'Need drinking water in Delhi.'])
+  assert.equal(diffCities.scene, '')
+  assert.ok(!recommended(diffCities).some((r) => r.number === '1077'))
+})
