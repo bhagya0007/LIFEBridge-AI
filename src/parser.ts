@@ -30,6 +30,13 @@ export type Fact = { id: number; kind: Kind } & Record<(typeof texts)[number], s
   Record<(typeof lists)[number], string[]> &
   Record<(typeof flags)[number], boolean>
 
+export type InjuryClaim = {
+  status: 'injured' | 'none'
+  scopeType: 'gate' | 'place' | 'scene' | 'global'
+  scopeValue: string
+  count: string
+}
+
 export type SourceMeta = {
   id: number
   isMedia?: boolean
@@ -39,12 +46,14 @@ export type SourceMeta = {
   originalGate: string
   alternativeGate: string
   retractedGates: string[]
+  gateAlternative: boolean
   counts: string[]
   trappedCounts: string[]
   safeCounts: string[]
   safeChildren: boolean
   trappedChildren: boolean
   injuryReported: boolean
+  injuryClaims: InjuryClaim[]
   waterStoppedRising: boolean
   roadCleared: boolean
   trappedResolved: boolean
@@ -328,6 +337,72 @@ export function extractLocations(clauses: string[]): { scenes: string[]; senders
   return { scenes, senders }
 }
 
+const gatePattern =
+  /(?:gate|गेट)\s*(?:no\.?\s*|number\s*|संख्या\s*)?([\p{L}\p{M}\d]+)(?:\s*(?:or|ya|या|\/)\s*(?:gate\s*|गेट\s*)?([\p{L}\p{M}\d]+))?/giu
+
+function scanClauseGates(clause: string) {
+  const gates: string[] = []
+  const retracted: string[] = []
+  const originals: string[] = []
+  let hasPair = false
+  const add = (arr: string[], val: string) => {
+    if (val && !arr.includes(val)) arr.push(val)
+  }
+
+  for (const m of clause.matchAll(gatePattern)) {
+    const idx = m.index ?? 0
+    const before = clause.slice(Math.max(0, idx - 28), idx)
+    const after = clause.slice(idx + m[0].length, idx + m[0].length + 28)
+
+    const first = parseNumberToken(m[1] || '')
+    const second = parseNumberToken(m[2] || '')
+    if (!first) continue
+
+    // "X instead of Y" / "instead of Y, X" / "Y की जगह X" / "Y ki jagah X"
+    const isReplacedOriginal =
+      /\b(?:instead of|rather than|in place of|replac(?:ing|ed))\s*$/i.test(before) ||
+      /^\s*(?:की जगह|के बजाय|के बदले|\b(?:ki jagah|ke bajay|ke badle)\b)/i.test(after)
+    if (isReplacedOriginal) {
+      originals.push(first)
+      if (second) {
+        hasPair = true
+        add(gates, second)
+      }
+      continue
+    }
+
+    // Single-sender retraction ("pehle gate 2 tha", "not gate 2", "wrong gate 2").
+    const isRetracted =
+      /\b(?:not|no|never|wrong|nahi|nahin|pehle)\s*(?:at|on)?\s*$/i.test(before) ||
+      /^\s*(?:nahi|nahin|nhi|नहीं|tha|था)\b/i.test(after) ||
+      (/गलती से|wrong gate/i.test(before) && !second)
+
+    if (isRetracted) {
+      add(retracted, first)
+      continue
+    }
+
+    if (second) hasPair = true
+    add(gates, first)
+    if (second) add(gates, second)
+  }
+
+  return { gates, retracted, originals, hasPair }
+}
+
+/** Check whether every gate candidate has a distinct non-conflicting site-bound injury claim. */
+export function areInjuryClaimsCoveringGates(claims: InjuryClaim[], gateList: string[]): boolean {
+  if (gateList.length <= 1 || claims.length === 0) return false
+  if (claims.some((c) => c.scopeType !== 'gate' || !c.scopeValue)) return false
+  const byGate = new Map<string, Set<InjuryClaim['status']>>()
+  for (const claim of claims) {
+    if (!byGate.has(claim.scopeValue)) byGate.set(claim.scopeValue, new Set())
+    byGate.get(claim.scopeValue)!.add(claim.status)
+  }
+  if ([...byGate.values()].some((statuses) => statuses.size > 1)) return false
+  return gateList.every((g) => byGate.has(g))
+}
+
 /**
  * Extract gate candidates in reported order while preserving original claims referenced in
  * replacements ("Gate 5 instead of Gate 3") and ignoring explicit single-source retractions.
@@ -340,6 +415,7 @@ export function extractGates(clauses: string[]): {
   retractedGates: string[]
   isCorrection: boolean
   conflictingClaim: boolean
+  gateAlternative: boolean
 } {
   const gates: string[] = []
   const retractedGates: string[] = []
@@ -348,74 +424,49 @@ export function extractGates(clauses: string[]): {
   let correctedGate = ''
   let isCorrection = false
   let conflictingClaim = false
+  let hasPair = false
+  let hasSecondSource = false
+  let hasSameClauseMultiGate = false
   let hasRetracted = false
 
-  const gateRe =
-    /(?:gate|गेट)\s*(?:no\.?\s*|number\s*|संख्या\s*)?([\p{L}\p{M}\d]+)(?:\s*(?:or|ya|या|\/)\s*(?:gate\s*|गेट\s*)?([\p{L}\p{M}\d]+))?/giu
   const addUnique = (val: string) => {
     if (val && !gates.includes(val)) gates.push(val)
   }
 
   for (const clause of clauses) {
     const clauseHasCorrection = correctionPattern.test(clause)
-    if (secondSourceCuePattern.test(clause)) conflictingClaim = true
-
-    const clauseOriginals: string[] = []
-    const clauseNonReplaced: string[] = []
-
-    for (const m of clause.matchAll(gateRe)) {
-      const idx = m.index ?? 0
-      const before = clause.slice(Math.max(0, idx - 28), idx)
-      const after = clause.slice(idx + m[0].length, idx + m[0].length + 28)
-
-      const first = parseNumberToken(m[1] || '')
-      const second = parseNumberToken(m[2] || '')
-      if (!first) continue
-
-      // "X instead of Y" / "instead of Y, X" / "Y की जगह X" / "Y ki jagah X"
-      const isReplacedOriginal =
-        /\b(?:instead of|rather than|in place of|replac(?:ing|ed))\s*$/i.test(before) ||
-        /^\s*(?:की जगह|के बजाय|के बदले|\b(?:ki jagah|ke bajay|ke badle)\b)/i.test(after)
-      if (isReplacedOriginal) {
-        conflictingClaim = true
-        isCorrection = true
-        clauseOriginals.push(first)
-        if (!gates.includes(first)) gates.unshift(first)
-        if (second) addUnique(second)
-        continue
-      }
-
-      // Single-sender retraction ("pehle gate 2 tha", "not gate 2", "wrong gate 2").
-      const isRetracted =
-        /\b(?:not|no|never|wrong|nahi|nahin|pehle)\s*(?:at|on)?\s*$/i.test(before) ||
-        /^\s*(?:nahi|nahin|nhi|नहीं|tha|था)\b/i.test(after) ||
-        (/गलती से|wrong gate/i.test(before) && !second)
-
-      if (isRetracted) {
-        hasRetracted = true
-        if (!retractedGates.includes(first)) retractedGates.push(first)
-        continue
-      }
-
-      addUnique(first)
-      clauseNonReplaced.push(first)
-      if (second) {
-        addUnique(second)
-        clauseNonReplaced.push(second)
-      }
+    if (secondSourceCuePattern.test(clause)) {
+      conflictingClaim = true
+      hasSecondSource = true
     }
 
-    if (clauseOriginals.length > 0) {
-      originalGate = clauseOriginals[clauseOriginals.length - 1]
-      const replacement = clauseNonReplaced.find((g) => g !== originalGate)
+    const scanned = scanClauseGates(clause)
+    for (const r of scanned.retracted) {
+      hasRetracted = true
+      if (!retractedGates.includes(r)) retractedGates.push(r)
+    }
+    if (scanned.originals.length > 0) {
+      conflictingClaim = true
+      isCorrection = true
+      for (const orig of scanned.originals) {
+        if (!gates.includes(orig)) gates.unshift(orig)
+      }
+    }
+    if (scanned.hasPair) hasPair = true
+    if (scanned.gates.length > 1) hasSameClauseMultiGate = true
+    for (const g of scanned.gates) addUnique(g)
+
+    if (scanned.originals.length > 0) {
+      originalGate = scanned.originals[scanned.originals.length - 1]
+      const replacement = scanned.gates.find((g) => g !== originalGate)
       if (replacement) {
         alternativeGate = replacement
         correctedGate = replacement
       }
-    } else if (clauseHasCorrection && clauseNonReplaced.length === 1) {
+    } else if (clauseHasCorrection && scanned.gates.length === 1) {
       isCorrection = true
-      correctedGate = clauseNonReplaced[0]
-      alternativeGate = clauseNonReplaced[0]
+      correctedGate = scanned.gates[0]
+      alternativeGate = scanned.gates[0]
     }
   }
 
@@ -423,6 +474,11 @@ export function extractGates(clauses: string[]): {
     isCorrection = true
     correctedGate = gates[0]
   }
+  const gateAlternative =
+    hasPair ||
+    hasSameClauseMultiGate ||
+    (isCorrection && gates.length > 1) ||
+    (hasSecondSource && gates.length > 1)
   if (gates.length > 1) conflictingClaim = true
 
   return {
@@ -433,6 +489,7 @@ export function extractGates(clauses: string[]): {
     retractedGates,
     isCorrection,
     conflictingClaim,
+    gateAlternative,
   }
 }
 
@@ -502,6 +559,7 @@ type ClaimScan = {
   needsWater: boolean
   injuryReported: boolean
   noInjuryReport: boolean
+  injuryClaims: InjuryClaim[]
   statusChanged: boolean
   waterStoppedRising: boolean
   roadCleared: boolean
@@ -519,7 +577,7 @@ const safeGroupPattern =
   /\b(?:safe|rescued|evacuated|unharmed|ok|okay|out of danger|surakshit|bacha liy[ae]|nikal liy[ae])\b|सुरक्षित|बचा लिए|बाहर निकल/i
 
 const injuryReportedPattern =
-  /\b(?:injured|injur(?:y|ies)|hurt|casualt(?:y|ies)|bleeding|fractured?|unconscious|wound(?:ed)?)\b|घायल|खून|बेहोश|चोट/i
+  /\b(?:injured|injur(?:y|ies)|hurt|casualt(?:y|ies)|bleeding|fractured?|unconscious|wound(?:ed)?|ghayal|zakhmi)\b|\bchot\b(?:\s+(?:lagi|lgi|aayi|ayi|hai))?|घायल|खून|बेहोश|चोट/i
 
 const liveClausePattern =
   /\b(?:right now|currently|now|today|still (?:rising|trapped|stuck|stranded|blocked|flooded|happening)|again|abhi|aaj)\b|\bab\b(?!\s+(?:nahi|nahin|nhi))|अभी|ताज़ा|आज|अब(?!\s+(?:नहीं|नही))/i
@@ -559,7 +617,7 @@ const roadBlockedPattern =
   /(?:\b(?:road|street|highway|bridge|lane|route|way|access|sadak|rasta|pul)\b|रास्ता|सड़क|सडक|पुल|मार्ग).{0,22}\b(?:blocked|closed|cut off|impassable|band)\b|\b(?:blocked|closed)\s+(?:road|street|highway|bridge|lane|route)\b|(?:रास्ता|सड़क|सडक|पुल|मार्ग).{0,16}बंद/i
 
 const noInjuryPattern =
-  /\bno (?:reports? of )?injur|\bnobody (?:is |was )?(?:hurt|injured)|\bno one (?:is |was )?(?:hurt|injured)|\bno casualties\b|घायल होने की खबर नहीं|किसी को चोट नहीं|कोई घायल नहीं|चोट नहीं(?:\s+(?:लगी|आई|है))|\b(?:kisi ko chot nahi|koi ghayal nahi)\b/i
+  /\bno (?:reports? of )?injur|\bnobody (?:is |was )?(?:hurt|injured)|\bno one (?:is |was )?(?:hurt|injured)|\bno casualties\b|घायल होने की खबर नहीं|किसी को(?: भी)? चोट नहीं|कोई(?: भी)? घायल नहीं|चोट नहीं(?:\s+(?:लगी|आई|है))|\b(?:kisi ko(?: bhi)? chot nahi|koi(?: bhi)? ghayal nahi|chot nahi(?: lagi| aayi| hai)?)\b/i
 
 const collisionPattern = /\b(?:accident|crash|collision|overturned|pileup)\b|दुर्घटना|टक्कर|हादसा/i
 
@@ -567,13 +625,49 @@ const missingPattern =
   /\b(?:missing (?:person|child|boy|girl|man|woman|elderly|someone)|lapata|gumshuda)\b|लापता|गुमशुदा/i
 
 const medicalPattern =
-  /\b(?:medical emergency|ambulance|unconscious|heart attack|bleeding|injured|hurt)\b|चिकित्सा आपात|एम्बुलेंस|घायल|बेहोश/i
+  /\b(?:medical emergency|ambulance|unconscious|heart attack|bleeding|injured|hurt|ghayal|zakhmi)\b|चिकित्सा आपात|एम्बुलेंस|घायल|बेहोश/i
 
 const childrenPattern =
   /\b(?:children|kids|child|students|schoolkids|bachch[eao]?)\b|बच्च[ेोा]?|छात्र/i
 
+function resolveClauseInjuryScope(
+  clause: string,
+  sentence: string,
+  sentenceGates: string[],
+  sentenceHasGateAlternative: boolean,
+  singleMessageGate: string,
+): Pick<InjuryClaim, 'scopeType' | 'scopeValue'> {
+  if (uncertaintyPattern.test(clause)) return { scopeType: 'global', scopeValue: '' }
+  const clauseGates = scanClauseGates(clause)
+  if (clauseGates.hasPair || clauseGates.originals.length > 0 || clauseGates.gates.length > 1) {
+    return { scopeType: 'global', scopeValue: '' }
+  }
+  if (clauseGates.gates.length === 1) {
+    return { scopeType: 'gate', scopeValue: clauseGates.gates[0] }
+  }
+  if (!sentenceHasGateAlternative && !uncertaintyPattern.test(sentence)) {
+    if (sentenceGates.length === 1) return { scopeType: 'gate', scopeValue: sentenceGates[0] }
+    if (sentenceGates.length === 0 && singleMessageGate) {
+      return { scopeType: 'gate', scopeValue: singleMessageGate }
+    }
+  }
+  const clausePlaces = extractPlaces(clause)
+  if (clausePlaces.length === 1) return { scopeType: 'place', scopeValue: clausePlaces[0] }
+  const sentencePlaces = extractPlaces(sentence)
+  if (clausePlaces.length === 0 && sentencePlaces.length === 1) {
+    return { scopeType: 'place', scopeValue: sentencePlaces[0] }
+  }
+  const clauseLoc = extractLocations([clause])
+  if (clauseLoc.scenes.length === 1) return { scopeType: 'scene', scopeValue: clauseLoc.scenes[0] }
+  const sentenceLoc = extractLocations([sentence])
+  if (clauseLoc.scenes.length === 0 && sentenceLoc.scenes.length === 1) {
+    return { scopeType: 'scene', scopeValue: sentenceLoc.scenes[0] }
+  }
+  return { scopeType: 'global', scopeValue: '' }
+}
+
 /** Analyze hazard, relief, negation, temporal scope, and predicate-scoped people claims across sentences. */
-function scanClaims(normalized: string, isStale: boolean): ClaimScan {
+function scanClaims(normalized: string, isStale: boolean, singleMessageGate: string): ClaimScan {
   let floodPositive = false
   let reliefPositive = false
   let offerPositive = false
@@ -597,6 +691,22 @@ function scanClaims(normalized: string, isStale: boolean): ClaimScan {
   let needsWater = false
   let injuryReported = false
   let noInjuryReport = false
+  const injuryClaims: InjuryClaim[] = []
+  const pushInjuryClaim = (claim: InjuryClaim) => {
+    const existing = injuryClaims.find(
+      (c) =>
+        c.status === claim.status &&
+        c.scopeType === claim.scopeType &&
+        c.scopeValue === claim.scopeValue,
+    )
+    if (!existing) {
+      injuryClaims.push(claim)
+    } else if (!existing.count && claim.count) {
+      existing.count = claim.count
+    } else if (existing.count && claim.count && existing.count !== claim.count) {
+      injuryClaims.push(claim)
+    }
+  }
   let statusChanged = false
   let waterStoppedRising = false
   let roadCleared = false
@@ -616,6 +726,11 @@ function scanClaims(normalized: string, isStale: boolean): ClaimScan {
 
   for (const sentence of sentences) {
     const clauses = splitClauses(sentence)
+    const sentenceGateResults = clauses.map(scanClauseGates)
+    const sentenceGates = [...new Set(sentenceGateResults.flatMap((g) => g.gates))]
+    const sentenceHasGateAlternative = sentenceGateResults.some(
+      (g) => g.hasPair || g.originals.length > 0,
+    )
     const sentenceHasHistorical = historicalClausePattern.test(sentence)
     const sentenceIsReceiptOnly =
       /\breceived\b.*today/i.test(sentence) &&
@@ -655,15 +770,48 @@ function scanClaims(normalized: string, isStale: boolean): ClaimScan {
       const clauseLive =
         sentenceLive && !clauseHistorical && !clauseQuestionsNow && !sentenceIsReceiptOnly
       const allowActive = (!isStale && !sentenceHasHistorical) || clauseLive
+      const clauseCounts = extractCounts([clause])
 
       const hasNoInjuryHere = noInjuryPattern.test(clause)
       if (hasNoInjuryHere) {
         noInjuryReport = true
+        const scope = resolveClauseInjuryScope(
+          clause,
+          sentence,
+          sentenceGates,
+          sentenceHasGateAlternative,
+          singleMessageGate,
+        )
+        pushInjuryClaim({ status: 'none', ...scope, count: '' })
       } else {
         const injMatch = clause.match(injuryReportedPattern)
         if (injMatch) {
           const { negated } = isNegatedAround(clause, injMatch.index ?? 0, injMatch[0].length)
-          if (!negated) injuryReported = true
+          if (!negated) {
+            injuryReported = true
+            const scope = resolveClauseInjuryScope(
+              clause,
+              sentence,
+              sentenceGates,
+              sentenceHasGateAlternative,
+              singleMessageGate,
+            )
+            pushInjuryClaim({
+              status: 'injured',
+              ...scope,
+              count: clauseCounts.length === 1 ? clauseCounts[0] : '',
+            })
+          } else if (!uncertaintyPattern.test(clause)) {
+            noInjuryReport = true
+            const scope = resolveClauseInjuryScope(
+              clause,
+              sentence,
+              sentenceGates,
+              sentenceHasGateAlternative,
+              singleMessageGate,
+            )
+            pushInjuryClaim({ status: 'none', ...scope, count: '' })
+          }
         }
       }
 
@@ -824,7 +972,6 @@ function scanClaims(normalized: string, isStale: boolean): ClaimScan {
       }
 
       // Associate extracted counts and children with the clause predicate (safe vs. trapped/affected).
-      const clauseCounts = extractCounts([clause])
       const childMatch = clause.match(childrenPattern)
       const hasChildrenHere = Boolean(
         childMatch && !isNegatedAround(clause, childMatch.index ?? 0, childMatch[0].length).negated,
@@ -882,6 +1029,7 @@ function scanClaims(normalized: string, isStale: boolean): ClaimScan {
     needsWater,
     injuryReported,
     noInjuryReport,
+    injuryClaims,
     statusChanged,
     waterStoppedRising,
     roadCleared,
@@ -904,12 +1052,25 @@ export function analyzeMessage(text: string, id: number): ParsedMessage {
   const locations = extractLocations(clauses)
   const gateInfo = extractGates(clauses)
   const places = extractPlaces(normalized)
-  const claims = scanClaims(normalized, temporal.stale)
+  const hasMessageUncertainty = uncertaintyPattern.test(normalized)
+  const singleMessageGate =
+    gateInfo.gates.length === 1 &&
+    !gateInfo.gateAlternative &&
+    !hasMessageUncertainty &&
+    !secondSourceCuePattern.test(normalized)
+      ? gateInfo.gates[0]
+      : ''
+  const claims = scanClaims(normalized, temporal.stale, singleMessageGate)
+
+  const gatesResolvedByDistinctInjuryClaims =
+    !gateInfo.gateAlternative &&
+    !hasMessageUncertainty &&
+    areInjuryClaimsCoveringGates(claims.injuryClaims, gateInfo.gates)
 
   const uncertain =
-    uncertaintyPattern.test(normalized) ||
-    gateInfo.conflictingClaim ||
-    gateInfo.gates.length > 1 ||
+    hasMessageUncertainty ||
+    gateInfo.gateAlternative ||
+    (gateInfo.gates.length > 1 && !gatesResolvedByDistinctInjuryClaims) ||
     claims.counts.length > 1 ||
     locations.scenes.length > 1
 
@@ -955,12 +1116,14 @@ export function analyzeMessage(text: string, id: number): ParsedMessage {
     originalGate: gateInfo.originalGate,
     alternativeGate: gateInfo.alternativeGate,
     retractedGates: gateInfo.retractedGates,
+    gateAlternative: gateInfo.gateAlternative,
     counts: claims.counts,
     trappedCounts: claims.trappedCounts,
     safeCounts: claims.safeCounts,
     safeChildren: claims.safeChildren,
     trappedChildren: claims.trappedChildren,
     injuryReported: claims.injuryReported,
+    injuryClaims: claims.injuryClaims,
     waterStoppedRising: claims.waterStoppedRising,
     roadCleared: claims.roadCleared,
     trappedResolved: claims.trappedResolved,

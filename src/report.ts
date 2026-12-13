@@ -1,5 +1,6 @@
 import {
   analyzeMessage,
+  areInjuryClaimsCoveringGates,
   cities,
   empty,
   flags,
@@ -7,12 +8,13 @@ import {
   texts,
   types,
   type Fact,
+  type InjuryClaim,
   type Kind,
   type SourceMeta,
 } from './parser.ts'
 
-export { cities, empty, flags, lists, texts, types }
-export type { Fact, Kind, SourceMeta }
+export { areInjuryClaimsCoveringGates, cities, empty, flags, lists, texts, types }
+export type { Fact, InjuryClaim, Kind, SourceMeta }
 
 export type Role = 'here' | 'remote' | 'unsure'
 export type Attachment = { file: File; kind: 'audio' | 'image' }
@@ -35,6 +37,78 @@ export function localFacts(text: string, id: number): Fact {
 }
 
 const unique = (a: string[]) => [...new Set(a.filter(Boolean))]
+
+function mergeInjuryClaims(facts: Fact[], metas: SourceMeta[]): InjuryClaim[] {
+  const merged: InjuryClaim[] = []
+  const addClaim = (claim: InjuryClaim) => {
+    const existing = merged.find(
+      (c) =>
+        c.status === claim.status &&
+        c.scopeType === claim.scopeType &&
+        c.scopeValue === claim.scopeValue,
+    )
+    if (!existing) {
+      merged.push({ ...claim })
+    } else if (!existing.count && claim.count) {
+      existing.count = claim.count
+    } else if (existing.count && claim.count && existing.count !== claim.count) {
+      merged.push({ ...claim })
+    }
+  }
+
+  facts.forEach((f, idx) => {
+    const meta = metas[idx]
+    if (meta?.injuryClaims?.length) {
+      for (const claim of meta.injuryClaims) addClaim(claim)
+      return
+    }
+    const gate = meta?.gates?.length === 1 ? meta.gates[0] : !f.gates.length && f.gate ? f.gate : ''
+    const scopeType: InjuryClaim['scopeType'] = gate ? 'gate' : 'global'
+    const scopeValue = gate || ''
+    if (meta?.injuryReported || f.kind === 'medical') {
+      addClaim({ status: 'injured', scopeType, scopeValue, count: f.count })
+    }
+    if (f.noInjuryReport) {
+      addClaim({ status: 'none', scopeType, scopeValue, count: '' })
+    }
+  })
+
+  return merged
+}
+
+function hasInjuryConflict(claims: InjuryClaim[]): boolean {
+  const pos = claims.filter((c) => c.status === 'injured')
+  const neg = claims.filter((c) => c.status === 'none')
+  if (!pos.length || !neg.length) return false
+  return pos.some((p) =>
+    neg.some(
+      (n) =>
+        p.scopeType === 'global' ||
+        n.scopeType === 'global' ||
+        p.scopeType !== n.scopeType ||
+        p.scopeValue === n.scopeValue,
+    ),
+  )
+}
+
+function formatScopedInjury(claim: InjuryClaim, h: boolean): string {
+  const loc =
+    claim.scopeType === 'gate'
+      ? (h ? 'गेट ' : 'Gate ') + claim.scopeValue
+      : claim.scopeValue || (h ? 'अज्ञात स्थान' : 'unspecified location')
+  if (claim.status === 'none') {
+    return h ? `${loc}: चोट की सूचना नहीं` : `${loc}: No injuries reported`
+  }
+  if (claim.count === '1') {
+    return h ? `${loc}: 1 व्यक्ति घायल बताया गया` : `${loc}: 1 person reported injured`
+  }
+  if (claim.count) {
+    return h
+      ? `${loc}: ${claim.count} लोग घायल बताए गए`
+      : `${loc}: ${claim.count} people reported injured`
+  }
+  return h ? `${loc}: घायल होने की सूचना` : `${loc}: Injury reported`
+}
 
 /** Combine per-source facts and multi-candidate metadata without merging or inventing claims. */
 export function combine(facts: Fact[], messages: string[], metas: SourceMeta[] = []) {
@@ -86,13 +160,21 @@ export function combine(facts: Fact[], messages: string[], metas: SourceMeta[] =
     metas.some((m) => m.trappedChildren) ||
     facts.some((f, idx) => Boolean(f.trapped && f.children && metas[idx]?.isMedia))
 
-  const injuryReported = metas.some((m) => m.injuryReported) || kinds.includes('medical')
-  const noInjuryReport = some('noInjuryReport')
-  const injuryConflict = injuryReported && noInjuryReport
+  const injuryClaims = mergeInjuryClaims(facts, metas)
+  const injuredCounts = unique(
+    injuryClaims.filter((c) => c.status === 'injured' && c.count).map((c) => c.count),
+  )
+  const injuryReported =
+    metas.some((m) => m.injuryReported) ||
+    kinds.includes('medical') ||
+    injuryClaims.some((c) => c.status === 'injured')
+  const noInjuryReport = some('noInjuryReport') || injuryClaims.some((c) => c.status === 'none')
+  const injuryConflict = hasInjuryConflict(injuryClaims)
 
   const waterStoppedRising =
     metas.some((m) => m.waterStoppedRising) ||
     facts.some((f, idx) => Boolean(metas[idx]?.isMedia && f.kind === 'flood' && f.statusChanged))
+  const hasExplicitWaterUpdateCue = metas.some((m) => !m.isMedia && m.waterStoppedRising)
   const roadCleared = metas.some((m) => m.roadCleared)
   const trappedResolved = metas.some((m) => m.trappedResolved)
   const waterStatusConflict = rising && waterStoppedRising
@@ -162,7 +244,19 @@ export function combine(facts: Fact[], messages: string[], metas: SourceMeta[] =
     corrected = gates[0]
   }
 
-  const uncertain = some('uncertain') || gates.length > 1 || counts.length > 1 || scenes.length > 1
+  const hasMediaGate = facts.some(
+    (f, idx) => metas[idx]?.isMedia && (f.gates.length > 0 || Boolean(f.gate)),
+  )
+  const gateConflict =
+    gates.length > 1 &&
+    (Boolean(originalGate && corrected) ||
+      facts.some((f) => f.correction) ||
+      metas.some((m) => m.gateAlternative) ||
+      hasMediaGate ||
+      some('uncertain') ||
+      !areInjuryClaimsCoveringGates(injuryClaims, gates))
+
+  const uncertain = some('uncertain') || gateConflict || counts.length > 1 || scenes.length > 1
   const stale = some('stale') || dates.length > 0 || temporalRefs.length > 0
   const statusChanged = some('statusChanged')
   const urgent = facts.some(
@@ -177,6 +271,7 @@ export function combine(facts: Fact[], messages: string[], metas: SourceMeta[] =
     scenes,
     senders,
     gates,
+    gateConflict,
     counts,
     trappedCounts,
     safeCounts,
@@ -184,7 +279,10 @@ export function combine(facts: Fact[], messages: string[], metas: SourceMeta[] =
     trappedChildren,
     injuryReported,
     injuryConflict,
+    injuryClaims,
+    injuredCounts,
     waterStoppedRising,
+    hasExplicitWaterUpdateCue,
     roadCleared,
     trappedResolved,
     waterStatusConflict,
@@ -212,7 +310,8 @@ export function combine(facts: Fact[], messages: string[], metas: SourceMeta[] =
     polarityConflict,
     originalGate,
     corrected,
-    conflict: [gates, counts, scenes, kinds, dates].some((a) => a.length > 1) || polarityConflict,
+    conflict:
+      gateConflict || [counts, scenes, kinds, dates].some((a) => a.length > 1) || polarityConflict,
   }
 }
 
@@ -269,10 +368,15 @@ export function summary(b: Brief, h: boolean) {
 
   const pos: string[] = []
   if (b.waterStatusConflict) {
+    const mediaOnlyWaterConflict = !b.hasExplicitWaterUpdateCue && b.metas.some((m) => m.isMedia)
     pos.push(
-      h
-        ? 'पहले पानी बढ़ने की बात कही गई थी, जबकि एक अपडेट में पानी बढ़ना रुकने की बात कही गई है'
-        : 'water was earlier reported rising, while an update reports water is no longer rising',
+      mediaOnlyWaterConflict
+        ? h
+          ? 'एक स्रोत में पानी बढ़ने और दूसरे में पानी बढ़ना रुकने की बात कही गई है'
+          : 'one source reports rising water while another reports water is no longer rising'
+        : h
+          ? 'पहले पानी बढ़ने की बात कही गई थी, जबकि एक अपडेट में पानी बढ़ना रुकने की बात कही गई है'
+          : 'water was earlier reported rising, while an update reports water is no longer rising',
     )
   } else if (b.rising) {
     pos.push(h ? 'पानी बढ़ रहा है' : 'water is rising')
@@ -299,17 +403,51 @@ export function summary(b: Brief, h: boolean) {
     )
   }
 
+  let separateInjurySentence = ''
   if (b.injuryConflict) {
     pos.push(
       h
         ? 'चोट लगने की सूचना है, साथ ही चोट न होने का विरोधी दावा भी है'
         : 'injuries were reported alongside a conflicting no-injury claim',
     )
+  } else if (b.injuryReported && b.noInjuryReport) {
+    const oneInjured = b.injuredCounts.length === 1 && b.injuredCounts[0] === '1'
+    if (
+      !pos.length &&
+      !b.needsWater &&
+      !b.waterStoppedRising &&
+      !b.roadCleared &&
+      !b.trappedResolved &&
+      !b.statusChanged &&
+      !b.negatedTrapped &&
+      !b.negatedRising &&
+      !b.negatedBlocked &&
+      !b.negatedFlood
+    ) {
+      separateInjurySentence = oneInjured
+        ? h
+          ? 'एक व्यक्ति के घायल होने की सूचना है। एक अलग स्थान पर किसी को चोट न होने की सूचना है।'
+          : 'One person was reported injured. No injuries were reported at a separate location.'
+        : h
+          ? 'घायल होने की सूचना है। एक अलग स्थान पर किसी को चोट न होने की सूचना है।'
+          : 'Injuries were reported. No injuries were reported at a separate location.'
+    } else {
+      pos.push(
+        oneInjured
+          ? h
+            ? 'एक व्यक्ति के घायल होने की सूचना है और एक अलग स्थान पर चोट न होने की सूचना है'
+            : 'one person was reported injured while no injuries were reported at a separate location'
+          : h
+            ? 'घायल होने की सूचना है और एक अलग स्थान पर चोट न होने की सूचना है'
+            : 'injuries were reported while no injuries were reported at a separate location',
+      )
+    }
   } else if (b.injuryReported) {
     pos.push(h ? 'घायल होने की सूचना है' : 'injuries have been reported')
   } else if (b.noInjuryReport) {
     pos.push(h ? 'चोट की सूचना नहीं मिली है' : 'no injuries have been reported')
   }
+  if (separateInjurySentence) return separateInjurySentence
 
   if (b.needsWater) pos.push(h ? 'पीने के पानी की ज़रूरत है' : 'drinking water is needed')
 
@@ -359,7 +497,7 @@ export function warning(b: Brief, h: boolean) {
   if (b.scenes.length > 1) {
     out.push((h ? 'अलग-अलग जगहें — ' : 'Locations differ — ') + b.scenes.join(' / '))
   }
-  if (b.gates.length > 1) {
+  if (b.gates.length > 1 && b.gateConflict) {
     if (b.originalGate && b.corrected) {
       out.push(
         h
@@ -399,10 +537,15 @@ export function warning(b: Brief, h: boolean) {
     )
   }
   if (b.waterStatusConflict) {
+    const mediaOnlyWaterConflict = !b.hasExplicitWaterUpdateCue && b.metas.some((m) => m.isMedia)
     out.push(
-      h
-        ? 'जल स्तर की जानकारी में बदलाव/विरोधाभास है — पहले पानी बढ़ने और बाद में न बढ़ने की बात कही गई है।'
-        : 'Water-level status changed or conflicts — rising water was reported alongside an update that water is no longer rising.',
+      mediaOnlyWaterConflict
+        ? h
+          ? 'जल स्तर को लेकर विरोधी दावे हैं — एक स्रोत में पानी बढ़ने और दूसरे में पानी न बढ़ने की बात कही गई है।'
+          : 'Water-level reports conflict — one source reports rising water while another reports water is no longer rising.'
+        : h
+          ? 'जल स्तर की जानकारी में बदलाव/विरोधाभास है — पहले पानी बढ़ने और बाद में न बढ़ने की बात कही गई है।'
+          : 'Water-level status changed or conflicts — rising water was reported alongside an update that water is no longer rising.',
     )
   }
   if (b.injuryConflict) {
@@ -432,7 +575,12 @@ export function warning(b: Brief, h: boolean) {
       out.push(h ? 'वर्तमान स्थिति की पुष्टि करें।' : 'Check the current status.')
     }
   }
-  if (b.uncertain && b.gates.length <= 1 && b.counts.length <= 1 && b.scenes.length <= 1) {
+  if (
+    b.uncertain &&
+    (!b.gateConflict || b.gates.length <= 1) &&
+    b.counts.length <= 1 &&
+    b.scenes.length <= 1
+  ) {
     out.push(
       h
         ? 'स्रोत में अनिश्चितता बताई गई है। विवरण जाँचें।'
@@ -457,16 +605,35 @@ export function urgencyReason(b: Brief, h: boolean): string {
             : 'people possibly stranded',
       )
     }
-    if (b.rising) reasons.push(h ? 'पानी बढ़ रहा है' : 'rising water')
+    if (b.rising && !b.waterStatusConflict) reasons.push(h ? 'पानी बढ़ रहा है' : 'rising water')
     if (b.kinds.includes('collision')) reasons.push(h ? 'सड़क दुर्घटना' : 'road accident')
     if (b.kinds.includes('medical')) reasons.push(h ? 'चिकित्सा आपात स्थिति' : 'medical emergency')
+    if (b.injuryReported && !b.kinds.includes('medical')) {
+      reasons.push(h ? 'घायल होने की सूचना' : 'reported injury')
+    }
     if (b.kinds.includes('missing')) reasons.push(h ? 'लापता व्यक्ति' : 'missing person')
-    const detail = reasons.length
-      ? reasons.join(', ')
-      : h
-        ? 'तत्काल खतरे का संकेत'
-        : 'immediate danger cue'
-    return (h ? 'बताए गए कारण: ' : 'Reported triggers: ') + detail + '.'
+
+    const waterConflictNote = b.waterStatusConflict
+      ? !b.hasExplicitWaterUpdateCue && b.metas.some((m) => m.isMedia)
+        ? h
+          ? 'जल स्तर को लेकर विरोधी दावे हैं: एक स्रोत में पानी बढ़ने और दूसरे में पानी बढ़ना रुकने की सूचना है। वर्तमान स्थिति की पुष्टि नहीं हुई है।'
+          : 'Conflicting water-level reports: one source reports rising water and another reports water stopped rising. Current conditions are unconfirmed.'
+        : h
+          ? 'पहले पानी बढ़ने की सूचना थी, और बाद के संदेश में पानी बढ़ना रुकने की बात कही गई है। वर्तमान स्थिति की पुष्टि नहीं हुई है।'
+          : 'Water was previously reported rising, and a later report says it stopped rising. Current conditions are unconfirmed.'
+      : ''
+
+    if (reasons.length) {
+      const base =
+        (h ? 'बताए गए कारण: ' : 'Reported triggers: ') + reasons.join(', ') + (h ? '।' : '.')
+      return waterConflictNote ? `${base} ${waterConflictNote}` : base
+    }
+    if (waterConflictNote) return waterConflictNote
+    return (
+      (h ? 'बताए गए कारण: ' : 'Reported triggers: ') +
+      (h ? 'तत्काल खतरे का संकेत' : 'immediate danger cue') +
+      '.'
+    )
   }
   if (b.stale) {
     return h
@@ -501,7 +668,7 @@ export function missingDetails(b: Brief, h: boolean): string[] {
   } else if (!b.scene) {
     missing.push(h ? 'घटना का शहर या ज़िला' : 'incident city or district')
   }
-  if (b.gates.length > 1) {
+  if (b.gates.length > 1 && b.gateConflict) {
     missing.push(h ? 'सही गेट' : 'confirmed gate')
   }
   if (b.stale) {
@@ -542,7 +709,7 @@ export function followUpQuestions(b: Brief, h: boolean): string[] {
     questions.push(h ? 'घटना किस शहर या ज़िले में हुई?' : 'Which city or district is the incident in?')
   }
 
-  if (b.gates.length > 1) {
+  if (b.gates.length > 1 && b.gateConflict) {
     const pair = b.gates.map((g) => (h ? 'गेट ' : 'Gate ') + g).join(h ? ' या ' : ' or ')
     questions.push(h ? `सही गेट कौन सा है (${pair})?` : `Which gate is correct (${pair})?`)
   }
@@ -610,6 +777,12 @@ export function evidenceItems(fact: Fact, meta: SourceMeta | undefined, h: boole
   const places = unique([...(meta?.places ?? []), fact.detail])
   const dates = unique([...fact.dates, fact.date])
 
+  const scopedClaims = (meta?.injuryClaims ?? []).filter((c) => c.scopeType !== 'global')
+  const scopedGateSet = new Set(
+    scopedClaims.filter((c) => c.scopeType === 'gate').map((c) => c.scopeValue),
+  )
+  const scopedCountSet = new Set(scopedClaims.map((c) => c.count).filter(Boolean))
+
   let gateItems: Array<string | false> = []
   if (meta?.originalGate && meta?.alternativeGate) {
     gateItems = [
@@ -618,18 +791,26 @@ export function evidenceItems(fact: Fact, meta: SourceMeta | undefined, h: boole
         ? `बाद में बताया गया गेट: गेट ${meta.alternativeGate}`
         : `Reported alternative: Gate ${meta.alternativeGate}`,
     ]
-  } else if (gates.length > 0) {
-    gateItems = [(h ? 'गेट ' : 'Gate ') + gates.join(' / ')]
+  } else {
+    const extraGates = gates.filter((g) => !scopedGateSet.has(g))
+    if (extraGates.length > 0) {
+      gateItems = [(h ? 'गेट ' : 'Gate ') + extraGates.join(' / ')]
+    }
   }
 
+  const showSeparateCounts = counts.length > 1 || counts.some((c) => !scopedCountSet.has(c))
   let peopleItems: Array<string | false> = []
-  if (counts.length === 1 && fact.children) {
-    peopleItems = [h ? `प्रभावित लोग: ${counts[0]} बच्चे` : `Affected people: ${counts[0]} children`]
-  } else {
-    peopleItems = [
-      counts.length > 0 && (h ? 'संख्या ' : 'Count ') + counts.join(' / '),
-      fact.children && (h ? 'बच्चे' : 'Children'),
-    ]
+  if (showSeparateCounts) {
+    if (counts.length === 1 && fact.children) {
+      peopleItems = [h ? `प्रभावित लोग: ${counts[0]} बच्चे` : `Affected people: ${counts[0]} children`]
+    } else {
+      peopleItems = [
+        counts.length > 0 && (h ? 'संख्या ' : 'Count ') + counts.join(' / '),
+        fact.children && (h ? 'बच्चे' : 'Children'),
+      ]
+    }
+  } else if (fact.children) {
+    peopleItems = [h ? 'बच्चे' : 'Children']
   }
   if (meta?.safeCounts?.length || meta?.safeChildren) {
     peopleItems.push(
@@ -678,8 +859,13 @@ export function evidenceItems(fact: Fact, meta: SourceMeta | undefined, h: boole
     fact.blocked && (h ? 'रास्ता बंद' : 'Road blocked'),
     meta?.negatedBlocked && (h ? 'रास्ता बंद नहीं' : 'Road not blocked'),
     meta?.negatedFlood && (h ? 'बाढ़ नहीं बताई गई' : 'No flooding reported'),
-    meta?.injuryReported && (h ? 'घायल / चोट की सूचना' : 'Injury reported'),
-    fact.noInjuryReport && (h ? 'चोट की सूचना नहीं' : 'No reports of injuries'),
+    ...scopedClaims.map((c) => formatScopedInjury(c, h)),
+    meta?.injuryReported &&
+      !scopedClaims.some((c) => c.status === 'injured') &&
+      (h ? 'घायल / चोट की सूचना' : 'Injury reported'),
+    fact.noInjuryReport &&
+      !scopedClaims.some((c) => c.status === 'none') &&
+      (h ? 'चोट की सूचना नहीं' : 'No reports of injuries'),
     fact.needsWater && (h ? 'पीने का पानी चाहिए' : 'Needs drinking water'),
     fact.correction && (h ? 'सुधार' : 'Correction'),
     fact.uncertain && (h ? 'अनिश्चित' : 'Uncertain'),
@@ -775,10 +961,15 @@ export function actionPlan(b: Brief, role: Role, h: boolean): string[] {
       }
     }
     if (b.waterStatusConflict) {
+      const mediaOnlyWaterConflict = !b.hasExplicitWaterUpdateCue && b.metas.some((m) => m.isMedia)
       reported.push(
-        h
-          ? 'पहले पानी बढ़ने की बात थी, पर बाद के अपडेट में पानी बढ़ना रुकना बताया गया है'
-          : 'water was earlier reported rising alongside an update that water stopped rising',
+        mediaOnlyWaterConflict
+          ? h
+            ? 'एक स्रोत में पानी बढ़ने और दूसरे में पानी बढ़ना रुकने की सूचना है'
+            : 'one source reports rising water while another reports water stopped rising'
+          : h
+            ? 'पहले पानी बढ़ने की बात थी, पर बाद के अपडेट में पानी बढ़ना रुकना बताया गया है'
+            : 'water was earlier reported rising alongside an update that water stopped rising',
       )
     } else if (b.rising) {
       reported.push(h ? 'पानी बढ़ रहा है' : 'rising water is reported')
@@ -800,6 +991,17 @@ export function actionPlan(b: Brief, role: Role, h: boolean): string[] {
       h
         ? 'चोट लगने और चोट न होने दोनों के विरोधी दावे हैं'
         : 'injuries were reported alongside a conflicting no-injury claim',
+    )
+  } else if (b.injuryReported && b.noInjuryReport) {
+    const oneInjured = b.injuredCounts.length === 1 && b.injuredCounts[0] === '1'
+    reported.push(
+      oneInjured
+        ? h
+          ? 'एक व्यक्ति के घायल होने की सूचना है जबकि एक अलग स्थान पर चोट न होने की सूचना है'
+          : 'one person was reported injured while no injuries were reported at a separate location'
+        : h
+          ? 'घायल होने की सूचना है जबकि एक अलग स्थान पर चोट न होने की सूचना है'
+          : 'injuries were reported while no injuries were reported at a separate location',
     )
   } else if (b.injuryReported) {
     reported.push(h ? 'घायल होने की सूचना है' : 'injuries have been reported')
@@ -827,7 +1029,7 @@ export function actionPlan(b: Brief, role: Role, h: boolean): string[] {
   }
 
   const gaps: string[] = []
-  if (b.gates.length > 1) {
+  if (b.gates.length > 1 && b.gateConflict) {
     const pair = b.gates.map((g) => (h ? 'गेट ' : 'Gate ') + g).join(h ? ' या ' : ' vs ')
     gaps.push(
       h
@@ -901,9 +1103,15 @@ export function draft(
   )
   if (privateMode) {
     if (b.sender) a.push((h ? 'संदेश भेजने वाला — ' : 'Sender location — ') + b.sender + '.')
-    if (b.gates.length === 1) {
+    const scopedClaims = b.injuryClaims.filter((c) => c.scopeType !== 'global')
+    const showLegacyGateList =
+      b.gates.length === 1
+        ? !scopedClaims.some((c) => c.scopeType === 'gate' && c.scopeValue === b.gates[0])
+        : b.gates.length > 1 &&
+          (b.gateConflict || !areInjuryClaimsCoveringGates(scopedClaims, b.gates))
+    if (b.gates.length === 1 && showLegacyGateList) {
       a.push((h ? 'बताया गया गेट ' : 'Reported gate ') + b.gates[0] + '.')
-    } else if (b.gates.length > 1) {
+    } else if (b.gates.length > 1 && showLegacyGateList) {
       if (b.originalGate && b.corrected) {
         a.push(
           h
@@ -918,7 +1126,18 @@ export function draft(
         )
       }
     }
-    if (b.counts.length === 1) a.push((h ? 'बताई गई संख्या ' : 'Reported count ') + b.counts[0] + '.')
+    if (scopedClaims.length > 0) {
+      a.push(
+        (h ? 'स्थान के अनुसार विवरण: ' : 'Reported details by site: ') +
+          scopedClaims.map((c) => formatScopedInjury(c, h)).join('; ') +
+          (h ? '।' : '.'),
+      )
+    }
+    const countBoundToSite =
+      b.counts.length === 1 && !b.trapped && scopedClaims.some((c) => c.count === b.counts[0])
+    if (b.counts.length === 1 && !countBoundToSite) {
+      a.push((h ? 'बताई गई संख्या ' : 'Reported count ') + b.counts[0] + '.')
+    }
     if (b.dates.length === 1) a.push((h ? 'मूल तारीख ' : 'Original date ') + b.dates[0] + '.')
     if (b.places.length) a.push((h ? 'पहचान — ' : 'Landmark — ') + b.places.join(' / ') + '.')
     if (warning(b, h)) a.push(warning(b, h))

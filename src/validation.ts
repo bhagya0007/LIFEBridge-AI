@@ -1,4 +1,4 @@
-import { analyzeMessage } from './parser.ts'
+import { analyzeMessage, areInjuryClaimsCoveringGates, type InjuryClaim } from './parser.ts'
 import {
   empty,
   flags,
@@ -97,21 +97,42 @@ export function assemble(raw: unknown, messages: string[], ids: number[]) {
     const text = messages[fact.id - 1]
     if (!text) {
       // Media-only sources preserve AI extractions without inventing chronological roles.
+      const mediaGates = unique([...fact.gates, fact.gate])
+      const mediaGate = mediaGates.length === 1 ? mediaGates[0] : ''
+      const mediaInjuryClaims: InjuryClaim[] = []
+      if (fact.kind === 'medical') {
+        mediaInjuryClaims.push({
+          status: 'injured',
+          scopeType: mediaGate ? 'gate' : 'global',
+          scopeValue: mediaGate,
+          count: fact.count,
+        })
+      }
+      if (fact.noInjuryReport) {
+        mediaInjuryClaims.push({
+          status: 'none',
+          scopeType: mediaGate ? 'gate' : 'global',
+          scopeValue: mediaGate,
+          count: '',
+        })
+      }
       metas.push({
         id: fact.id,
         isMedia: true,
         scenes: unique([...fact.scenes, fact.scene]),
         senders: unique([fact.sender]),
-        gates: unique([...fact.gates, fact.gate]),
+        gates: mediaGates,
         originalGate: '',
         alternativeGate: '',
         retractedGates: [],
+        gateAlternative: fact.uncertain || fact.correction || mediaGates.length > 1,
         counts: unique([...fact.counts, fact.count]),
         trappedCounts: fact.trapped ? unique([...fact.counts, fact.count]) : [],
         safeCounts: [],
         safeChildren: false,
         trappedChildren: fact.trapped && fact.children,
         injuryReported: fact.kind === 'medical',
+        injuryClaims: mediaInjuryClaims,
         waterStoppedRising: fact.kind === 'flood' && fact.statusChanged,
         roadCleared: false,
         trappedResolved: false,
@@ -154,8 +175,15 @@ export function assemble(raw: unknown, messages: string[], ids: number[]) {
       fact.correction = true
       fact.gates = unique([meta.originalGate, meta.alternativeGate, ...fact.gates])
     }
+    const gatesResolvedByInjuryClaims =
+      !meta.gateAlternative &&
+      fact.gates.length > 1 &&
+      areInjuryClaimsCoveringGates(meta.injuryClaims, fact.gates)
     fact.uncertain ||=
-      local.uncertain || fact.gates.length > 1 || fact.counts.length > 1 || fact.scenes.length > 1
+      local.uncertain ||
+      (fact.gates.length > 1 && !gatesResolvedByInjuryClaims) ||
+      fact.counts.length > 1 ||
+      fact.scenes.length > 1
     fact.stale ||= local.stale
 
     metas.push({
@@ -167,6 +195,7 @@ export function assemble(raw: unknown, messages: string[], ids: number[]) {
       originalGate: meta.originalGate,
       alternativeGate: meta.alternativeGate,
       retractedGates: meta.retractedGates,
+      gateAlternative: meta.gateAlternative,
       counts: fact.counts,
       trappedCounts:
         meta.trappedCounts.length > 0
@@ -179,6 +208,7 @@ export function assemble(raw: unknown, messages: string[], ids: number[]) {
       trappedChildren:
         meta.trappedChildren || (fact.trapped && fact.children && !meta.safeChildren),
       injuryReported: meta.injuryReported || fact.kind === 'medical',
+      injuryClaims: meta.injuryClaims,
       waterStoppedRising: meta.waterStoppedRising,
       roadCleared: meta.roadCleared,
       trappedResolved: meta.trappedResolved,

@@ -8,7 +8,7 @@ This is a developer prototype for adult reviewers using **fictional examples onl
 
 ## Quick local verification (~1 minute)
 
-[`package.json`](package.json) targets Node.js `>=24.12.0 <25` (also tested locally on Node.js `v26.15.0` and npm `11.21.3`). From the folder containing `package.json`, run:
+[`package.json`](package.json) targets Node.js `>=24.12.0 <25` (verified on Node.js `v24.24.0` and npm `11.21.3`). From the folder containing `package.json`, run:
 
 ~~~sh
 npm ci
@@ -46,10 +46,10 @@ npm audit --omit=dev     # Audit production runtime dependencies
 
 ## Measured local results & current verification status
 
-Automated checks and isolated unconfigured builds measured on disk (`73` passed — `62` in `tests/report.test.mjs` and `11` in `tests/LIFEBridge_review.test.mjs`, `0` failed, `0` skipped; `0` vulnerabilities in `npm audit --omit=dev`; `100,273` bytes initial JS gzip within the `110,000`-byte entry budget):
+Automated checks and isolated unconfigured builds measured on disk (`75` passed — `64` in `tests/report.test.mjs` and `11` in `tests/LIFEBridge_review.test.mjs`, `0` failed, `0` skipped; `0` vulnerabilities in `npm audit --omit=dev`; `102,184` bytes initial JS gzip within the `110,000`-byte entry budget):
 
-- **Simulated vs. measured status:** An earlier text test exposed reversed gate chronology (`Gate 5` before `Gate 3`); the chronology fix passed simulated unit tests across EN/HI/Hinglish and mock Gemini variations (`tests/report.test.mjs`). An earlier image run (`LB-13`) showed `Local draft` where exact failure stage screenshots were unavailable; source-planned request/abort isolation (`src/session.ts`), mixed vs. media-only fallback notices, `FileReader` abort handling, predicate-scoped people/hazard separation (`R1`), conflicting injury preservation (`R2`), sentence-scoped historical/live attribution (`R3`/`R4`/`R9`), condition-specific status cessation (`R5`/`R6`), cross-message flood+relief resources (`R7`), media order non-chronology (`R8`), and `LB-15` failure-matrix mocks passed automated tests. Accessibility checks (`Alt+Q` / `axe-core`) passed `19`–`21` rules with `0` automatic violations across EN & HI (`1280×800`, `640×400`, `390×844`, `320×568`), and audio/layout reflow verified cleanly across `320px` through `1440px`.
-- **Unverified checks (not run in Phases 4–6.1):** Latest end-to-end live Gemini text and image/audio extractions, hosted App Check token verification, Lighthouse CLI run, physical OS Print/PDF rendering, and native screen-reader walkthroughs remain unverified.
+- **Simulated vs. measured status:** An earlier text test exposed reversed gate chronology (`Gate 5` before `Gate 3`); the chronology fix passed simulated unit tests across EN/HI/Hinglish and mock Gemini variations (`tests/report.test.mjs`). An earlier image run (`LB-13`) showed `Local draft` where exact failure stage screenshots were unavailable; source-planned request/abort isolation (`src/session.ts`), mixed vs. media-only fallback notices, `FileReader` abort handling, predicate-scoped people/hazard separation (`R1`), location-scoped injury vs. no-injury association across separate gates without false gate conflict (`R2` / Phase 6.2), sentence-scoped historical/live attribution (`R3`/`R4`/`R9`), consistent water-update explanations in Summary, Assessment basis, and Next steps (`R5`/`R6` / Phase 6.2), cross-message flood+relief resources (`R7`), media order non-chronology (`R8`), and `LB-15` failure-matrix mocks passed automated tests. Accessibility checks (`Alt+Q` / `axe-core`) passed `19`–`21` rules with `0` automatic violations across EN & HI (`1280×800`, `640×400`, `390×844`, `320×568`), and audio/layout reflow verified cleanly across `320px` through `1440px`.
+- **Unverified checks (not run in Phases 4–6.2):** Latest end-to-end live Gemini text and image/audio extractions, hosted App Check token verification, Lighthouse CLI run, physical OS Print/PDF rendering, and native screen-reader walkthroughs remain unverified.
 
 ### Isolated local screenshots (`Local draft`, AI disabled)
 

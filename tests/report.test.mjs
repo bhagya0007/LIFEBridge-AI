@@ -1338,13 +1338,20 @@ test('Phase 6.1: R1-R9 bilingual EN/HI/Hinglish, single/multi-message, and rever
     /3 children are reportedly stranded/i,
   )
 
-  // R2 cross-message & Hindi conflicting injury claims stay visible without disclosing gates publicly.
+  // R2 same-message, split, & Hindi location-scoped injury claims keep each gate paired without false conflict.
   const hiInj = localBrief(['गेट 2 पर किसी को चोट नहीं है। गेट 4 पर दुर्घटना में एक व्यक्ति घायल है।'])
   assert.equal(hiInj.kind, 'collision')
   assert.equal(hiInj.urgent, true)
-  assert.equal(hiInj.injuryConflict, true)
-  assert.match(summary(hiInj, true), /चोट लगने की सूचना.*विरोधी/)
+  assert.equal(hiInj.injuryConflict, false)
+  assert.equal(hiInj.gateConflict, false)
+  assert.deepEqual(hiInj.gates, ['2', '4'])
+  assert.equal(warning(hiInj, true), '')
+  assert.match(
+    summary(hiInj, true),
+    /एक व्यक्ति के घायल होने की सूचना.*अलग स्थान पर किसी को चोट न होने की सूचना/,
+  )
   assert.doesNotMatch(draft(hiInj, false, false, 'remote', '', ''), /Gate [24]/i)
+  assert.doesNotMatch(draft(hiInj, true, false, 'remote', '', ''), /गेट [24]/i)
 
   // R3 / R4 / R9 in Hindi & Hinglish.
   const hiOld = localBrief([
@@ -1386,4 +1393,242 @@ test('Phase 6.1: R1-R9 bilingual EN/HI/Hinglish, single/multi-message, and rever
   const diffCities = localBrief(['Floodwater rising in Mumbai.', 'Need drinking water in Delhi.'])
   assert.equal(diffCities.scene, '')
   assert.ok(!recommended(diffCities).some((r) => r.number === '1077'))
+})
+
+test('Phase 6.2 A: distinct-gate injury reports stay associated across EN/HI/Hinglish, orders, and Gemini while same-site conflicts and alternatives remain active', () => {
+  const cases = [
+    ['No injuries at Gate 2. At Gate 4 one person is injured after a road crash.'],
+    ['No injuries at Gate 2.', 'At Gate 4 one person is injured after a road crash.'],
+    ['At Gate 4 one person is injured after a road crash.', 'No injuries at Gate 2.'],
+    ['गेट 2 पर किसी को चोट नहीं है। गेट 4 पर दुर्घटना में एक व्यक्ति घायल है।'],
+    ['गेट 2 पर किसी को चोट नहीं है।', 'गेट 4 पर दुर्घटना में एक व्यक्ति घायल है।'],
+    ['गेट 4 पर दुर्घटना में एक व्यक्ति घायल है।', 'गेट 2 पर किसी को चोट नहीं है।'],
+    ['Gate 2 par kisi ko chot nahi hai. Gate 4 par road accident mein ek vyakti ghayal hai.'],
+  ]
+
+  for (const msgs of cases) {
+    const b = localBrief(msgs)
+    assert.equal(b.kind, 'collision')
+    assert.equal(b.urgent, true)
+    assert.equal(b.injuryReported, true)
+    assert.equal(b.noInjuryReport, true)
+    assert.equal(b.injuryConflict, false)
+    assert.equal(b.gateConflict, false)
+    assert.equal(b.uncertain, false)
+    assert.equal(b.conflict, false)
+    assert.deepEqual([...b.gates].sort(), ['2', '4'])
+    assert.equal(warning(b, false), '')
+    assert.equal(warning(b, true), '')
+    assert.equal(
+      summary(b, false),
+      'One person was reported injured. No injuries were reported at a separate location.',
+    )
+    assert.equal(
+      summary(b, true),
+      'एक व्यक्ति के घायल होने की सूचना है। एक अलग स्थान पर किसी को चोट न होने की सूचना है।',
+    )
+    assert.doesNotMatch(
+      [...followUpQuestions(b, false), ...actionPlan(b, 'remote', false)].join(' '),
+      /Gate 2 or Gate 4|Which gate|gate information is uncertain/i,
+    )
+    assert.doesNotMatch(
+      [...followUpQuestions(b, true), ...actionPlan(b, 'remote', true)].join(' '),
+      /गेट 2 या गेट 4|सही गेट|गेट की जानकारी अनिश्चित/,
+    )
+
+    const evEn = b.facts.flatMap((f, i) => evidenceItems(f, b.metas[i], false)).join(' | ')
+    const evHi = b.facts.flatMap((f, i) => evidenceItems(f, b.metas[i], true)).join(' | ')
+    assert.match(evEn, /Gate 2: No injuries reported/)
+    assert.match(evEn, /Gate 4: 1 person reported injured/)
+    assert.match(evHi, /गेट 2: चोट की सूचना नहीं/)
+    assert.match(evHi, /गेट 4: 1 व्यक्ति घायल बताया गया/)
+
+    const privEn = draft(b, false, true, 'remote', 'PRIV_NOTE_ALPINE', '')
+    const privHi = draft(b, true, true, 'remote', 'PRIV_NOTE_ALPINE', '')
+    assert.match(
+      privEn,
+      /Gate 2: No injuries reported.*Gate 4: 1 person reported injured|Gate 4: 1 person reported injured.*Gate 2: No injuries reported/,
+    )
+    assert.match(
+      privHi,
+      /गेट 2: चोट की सूचना नहीं.*गेट 4: 1 व्यक्ति घायल बताया गया|गेट 4: 1 व्यक्ति घायल बताया गया.*गेट 2: चोट की सूचना नहीं/,
+    )
+
+    const pubEn = draft(b, false, false, 'remote', 'PRIV_NOTE_ALPINE', 'Raw Name Gate 4')
+    const pubHi = draft(b, true, false, 'remote', 'PRIV_NOTE_ALPINE', 'Raw Name Gate 4')
+    assert.match(
+      pubEn,
+      /One person was reported injured\..*No injuries were reported at a separate location\./,
+    )
+    assert.match(
+      pubHi,
+      /एक व्यक्ति के घायल होने की सूचना है।.*एक अलग स्थान पर किसी को चोट न होने की सूचना है।/,
+    )
+    assert.doesNotMatch(pubEn, /Gate [24]|PRIV_NOTE_ALPINE|Raw Name/i)
+    assert.doesNotMatch(pubHi, /गेट [24]|Gate [24]|PRIV_NOTE_ALPINE|Raw Name/i)
+  }
+
+  // Simulated Gemini flows with varying gate scalars retain separate associations without false conflict.
+  const singleEn = 'No injuries at Gate 2. At Gate 4 one person is injured after a road crash.'
+  for (const modelGate of ['4', '2', '']) {
+    const g = assemble(
+      [
+        {
+          ...empty(1),
+          kind: 'collision',
+          gate: modelGate,
+          gates: ['2', '4'],
+          count: '1',
+          counts: ['1'],
+          urgent: true,
+          noInjuryReport: true,
+        },
+      ],
+      [singleEn],
+      [1],
+    )
+    assert.equal(g.injuryConflict, false)
+    assert.equal(g.gateConflict, false)
+    assert.equal(g.uncertain, false)
+    assert.match(
+      evidenceItems(g.facts[0], g.metas[0], false).join(' | '),
+      /Gate 2: No injuries reported.*Gate 4: 1 person reported injured/,
+    )
+  }
+
+  // Genuine contradiction at the SAME gate or ambiguous unlocated scope MUST remain a conflict.
+  for (const sameSite of [
+    ['No injuries at Gate 2.', 'At Gate 2 one person is injured after a road crash.'],
+    ['गेट 2 पर किसी को चोट नहीं है।', 'गेट 2 पर दुर्घटना में एक व्यक्ति घायल है।'],
+    ['No injuries reported.', 'At Gate 4 one person is injured after a road crash.'],
+    ['No injuries at Gate 2.', 'One person is injured after a road crash.'],
+  ]) {
+    const c = localBrief(sameSite)
+    assert.equal(c.injuryConflict, true)
+    assert.equal(c.conflict, true)
+    assert.match(warning(c, false), /conflicting injury claims/i)
+    assert.match(warning(c, true), /चोट को लेकर स्रोतों में विरोधाभास/)
+  }
+
+  // Genuine gate uncertainty and explicit corrections remain intact in EN, HI, and Hinglish.
+  for (const altText of [
+    'Road accident near school. Gate 2 or Gate 4, unsure.',
+    'स्कूल के पास दुर्घटना। गेट 2 या गेट 4, पता नहीं।',
+    'School ke paas accident. Gate 2 ya Gate 4, pata nahi.',
+  ]) {
+    const alt = localBrief([altText])
+    assert.equal(alt.gateConflict, true)
+    assert.equal(alt.uncertain, true)
+    assert.equal(alt.conflict, true)
+    assert.match(warning(alt, false), /Gate 2 or Gate 4\?/)
+    assert.match(warning(alt, true), /गेट 2 या गेट 4\?/)
+  }
+
+  for (const gateVal of ['3', '5', '']) {
+    const corrMsg =
+      'Five children are trapped near Gate 3. Another message says Gate 5 instead of Gate 3.'
+    const corr = assemble(
+      [
+        {
+          ...empty(1),
+          kind: 'flood',
+          gate: gateVal,
+          gates: ['5', '3'],
+          count: '5',
+          urgent: true,
+          trapped: true,
+          correction: true,
+        },
+      ],
+      [corrMsg],
+      [1],
+    )
+    assert.equal(corr.originalGate, '3')
+    assert.equal(corr.corrected, '5')
+    assert.equal(corr.gateConflict, true)
+    assert.match(warning(corr, false), /Gate 3 was originally reported.*Gate 5/)
+  }
+})
+
+test('Phase 6.2 B: urgencyReason explains water-level updates consistently in EN/HI and simulated Gemini without dropping active hazards', () => {
+  for (const pair of [
+    ['Water is rising near the school.', 'Update: water is no longer rising.'],
+    ['स्कूल के पास पानी बढ़ रहा है।', 'अपडेट: पानी अब नहीं बढ़ रहा है।'],
+  ]) {
+    const b = localBrief(pair)
+    assert.equal(b.waterStatusConflict, true)
+    assert.equal(b.urgent, true)
+    assert.doesNotMatch(urgencyReason(b, false), /Reported triggers:\s*rising water/i)
+    assert.doesNotMatch(urgencyReason(b, true), /बताए गए कारण:\s*पानी बढ़ रहा है/)
+    assert.match(
+      urgencyReason(b, false),
+      /previously reported rising.*later report says it stopped rising.*unconfirmed/i,
+    )
+    assert.match(urgencyReason(b, true), /पहले पानी बढ़ने की सूचना थी.*पानी बढ़ना रुकने.*पुष्टि नहीं हुई/)
+    assert.match(summary(b, false), /earlier reported rising.*no longer rising/i)
+    assert.match(
+      actionPlan(b, 'remote', false).join(' '),
+      /earlier reported rising.*stopped rising/i,
+    )
+  }
+
+  const gemWater = assemble(
+    [
+      { ...empty(1), kind: 'flood', rising: true, urgent: true },
+      { ...empty(2), kind: 'flood', rising: false, statusChanged: true, urgent: false },
+    ],
+    ['Water is rising near the school.', 'Update: water is no longer rising.'],
+    [1, 2],
+  )
+  assert.match(
+    urgencyReason(gemWater, false),
+    /previously reported rising.*stopped rising.*unconfirmed/i,
+  )
+
+  // With people still trapped, trapped urgency and unrelated warnings stay intact alongside the water note.
+  const withTrapped = localBrief([
+    'Water is rising near the school. Three children are trapped.',
+    'Update: water is no longer rising.',
+  ])
+  assert.equal(withTrapped.urgent, true)
+  assert.equal(withTrapped.trapped, true)
+  assert.match(
+    urgencyReason(withTrapped, false),
+    /children possibly stranded.*previously reported rising.*stopped rising.*unconfirmed/i,
+  )
+  assert.match(
+    urgencyReason(withTrapped, true),
+    /बच्चों के फँसे होने की सूचना.*पहले पानी बढ़ने की सूचना थी.*पानी बढ़ना रुकने.*पुष्टि नहीं हुई/,
+  )
+  assert.match(warning(withTrapped, false), /Water-level status changed or conflicts/i)
+
+  // Control: active rising water only.
+  const activeCtrl = localBrief(['Water is rising near the school.'])
+  assert.equal(urgencyReason(activeCtrl, false), 'Reported triggers: rising water.')
+  assert.equal(urgencyReason(activeCtrl, true), 'बताए गए कारण: पानी बढ़ रहा है।')
+
+  // Historical rising water alone cannot trigger active urgency.
+  const oldFlood = localBrief(['Yesterday water was rising near the school.'])
+  assert.equal(oldFlood.stale, true)
+  assert.equal(oldFlood.rising, false)
+  assert.equal(oldFlood.urgent, false)
+  assert.match(urgencyReason(oldFlood, false), /past or outdated/i)
+
+  // Media-only water conflict in either upload order avoids inventing chronology.
+  const mRise = { ...empty(1), kind: 'flood', rising: true, urgent: true }
+  const mStop = { ...empty(2), kind: 'flood', rising: false, statusChanged: true }
+  for (const pair of [
+    [mRise, mStop],
+    [
+      { ...mStop, id: 1 },
+      { ...mRise, id: 2 },
+    ],
+  ]) {
+    const mediaWater = assemble(pair, ['', ''], [1, 2])
+    assert.equal(mediaWater.waterStatusConflict, true)
+    assert.doesNotMatch(urgencyReason(mediaWater, false), /previously|later/i)
+    assert.match(urgencyReason(mediaWater, false), /Conflicting water-level reports.*unconfirmed/i)
+    assert.doesNotMatch(urgencyReason(mediaWater, true), /पहले.*बाद/)
+    assert.match(urgencyReason(mediaWater, true), /जल स्तर को लेकर विरोधी दावे/)
+  }
 })
