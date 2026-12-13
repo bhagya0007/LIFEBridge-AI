@@ -2,9 +2,25 @@
 
 **A bilingual website for turning scattered crisis messages into a report someone can read aloud.** Built for the [PromptWars × NEXORA challenge](https://hack2skill.com/event/promptwars-x-nexora/dashboard/challenges), in the Societal Impact category.
 
-In the opening example, a person in **Ghaziabad** passes along a flood report from **Delhi**, while two messages disagree about whether children are stranded near **Gate 2** or **Gate 4** of a school. LIFEBridge separates the sender city from the incident city, attributes each claim to its source, surfaces the gate conflict without guessing, asks for missing details such as the school name, and lets the reviewer choose between a stripped shareable summary and an editable private call draft.
+A person in **Ghaziabad** forwards a flood report from **Delhi**. One message says **Gate 2**, another says **Gate 4**. LIFEBridge keeps the sender and the incident separate, shows where each gate was mentioned and asks for confirmation. The reviewer chooses what belongs in a private call brief and what can appear in a shareable draft.
 
 This is a developer prototype for adult reviewers using **fictional examples only** in India. It does **not** verify incidents, provide medical instructions, or dispatch responders. In an immediate emergency in India, [call 112](https://www.mha.gov.in/emergency-response-support-system-erss) directly. Never dial helplines during a demonstration.
+
+## Try the school flood scenario
+
+Start a **New report** and paste this fictional message into one text field.
+
+> Children are stuck near the school, roads are blocked and water levels are rising.
+
+Run the local text analysis. Check **Evidence** for stranded children, blocked access and rising water. The incident city and headcount should stay unknown. Add a separate message saying “A contact says the school is in Delhi.” Run the analysis again and check how the location question and resource list change. Switch to Hindi to review the same facts.
+
+For a configured Gemini demo, repeat with a staged image of an empty flooded street after reviewing the consent notice. Check each source in **Evidence**. The text reports the children and the change in water level. A still image alone cannot verify either claim.
+
+### Assumptions and limits
+
+- One workspace covers one possible incident. If messages describe separate events, review them separately.
+- A forwarded message can describe a place far from the sender. Neither the sender’s location nor a missing count determines where the incident occurred or how many people are affected.
+- English, Hindi and Hinglish text rules cover a limited set of phrases and Indian place names. The reviewer checks every result. No contact is made automatically.
 
 ## Quick local verification (~1 minute)
 
@@ -42,14 +58,21 @@ npm audit --omit=dev     # Audit production runtime dependencies
 
 - **Source attribution & conflict handling:** Every text entry (up to 4) and image/audio attachment (up to 2, `<= 4 MB` each) keeps its source ID and reporter relation (`At the scene`, `Remotely`, `Unsure`). Pre-selection media checks (`inspectMedia`) reject mismatched container headers and over-limit files before any consent dialog or remote call. Explicit replacements (`X instead of Y` / `Y की जगह X`) preserve original vs. later alternatives without inventing timelines for unordered conflicts, duplicate reports never sum headcounts, and a failed mixed request falls back to text-only rules with an explicit warning rather than misattributing media.
 - **Privacy & human review:** Shareable output is built exclusively from controlled labels (`title`, verified coarse city list, controlled summary flags) and omits raw messages, personal names, callbacks, addresses, sender cities, gate numbers, attachment names, clarification notes, and private call edits. Temporary private edits reset when closing **Review report**; **New report** clears on-page state and revokes blob object URLs.
-- **Reviewed resource directory:** Help listings (`MHA ERSS 112`, `NDMA Sachet`, Delhi Flood Control, Ghaziabad District Helpline, `Goonj Rahat`) come strictly from static curated data; model-generated phone numbers, URLs, diagnoses, or dispatch claims are rejected by schema bounds.
+- **Reviewed resource directory:** Help listings (`MHA ERSS 112`, `NDMA Sachet`, Delhi Flood Control, Ghaziabad District Helpline, `Goonj Rahat`) come strictly from static curated data; the app never uses model output to create a contact button or a resource URL.
 
-## Measured local results & current verification status
+## What we checked
 
-Automated checks and isolated unconfigured builds measured on disk (`75` passed — `64` in `tests/report.test.mjs` and `11` in `tests/LIFEBridge_review.test.mjs`, `0` failed, `0` skipped; `0` vulnerabilities in `npm audit --omit=dev`; `102,184` bytes initial JS gzip within the `110,000`-byte entry budget):
+On Node 24.24.0, all **78 tests** passed, including 11 independent review cases. The default entry bundle measured **102,316 bytes** gzipped. The production dependency audit reported zero known vulnerabilities. [Evaluation and reproduction notes](docs/Evaluation.md) include setup details and test limits.
 
-- **Simulated vs. measured status:** An earlier text test exposed reversed gate chronology (`Gate 5` before `Gate 3`); the chronology fix passed simulated unit tests across EN/HI/Hinglish and mock Gemini variations (`tests/report.test.mjs`). An earlier image run (`LB-13`) showed `Local draft` where exact failure stage screenshots were unavailable; source-planned request/abort isolation (`src/session.ts`), mixed vs. media-only fallback notices, `FileReader` abort handling, predicate-scoped people/hazard separation (`R1`), location-scoped injury vs. no-injury association across separate gates without false gate conflict (`R2` / Phase 6.2), sentence-scoped historical/live attribution (`R3`/`R4`/`R9`), consistent water-update explanations in Summary, Assessment basis, and Next steps (`R5`/`R6` / Phase 6.2), cross-message flood+relief resources (`R7`), media order non-chronology (`R8`), and `LB-15` failure-matrix mocks passed automated tests. Accessibility checks (`Alt+Q` / `axe-core`) passed `19`–`21` rules with `0` automatic violations across EN & HI (`1280×800`, `640×400`, `390×844`, `320×568`), and audio/layout reflow verified cleanly across `320px` through `1440px`.
-- **Unverified checks (not run in Phases 4–6.2):** Latest end-to-end live Gemini text and image/audio extractions, hosted App Check token verification, Lighthouse CLI run, physical OS Print/PDF rendering, and native screen-reader walkthroughs remain unverified.
+| Scenario | Behaviour checked |
+|---|---|
+| Two sources disagree about a gate | Keep both candidates visible without treating upload order as evidence of chronology. |
+| One gate has an injury report and another has no reported injuries | Preserve the association in the private brief and omit precise gates from the shareable draft. |
+| A road is cut off | Report blocked access without inferring that people are stranded. |
+| The reviewer edits a report while an analysis is pending | Ignore the superseded result. |
+| A simulated remote request fails | Identify the text-only fallback and omit unprocessed media. |
+
+The final hosted Gemini text and media flows, production App Check, native screen readers and physical print output still need verification. The screenshots below show local text mode.
 
 ### Isolated local screenshots (`Local draft`, AI disabled)
 
@@ -66,7 +89,8 @@ Automated checks and isolated unconfigured builds measured on disk (`75` passed 
 - [Architecture, Firebase activation, and module map](docs/Architecture.md)
 - [Measured vs. simulated evaluation evidence](docs/Evaluation.md)
 - [16 fictional test scenarios (`LB-01`–`LB-16`)](tests/LIFEBridge_Test_Cases.json)
-- [Automated regression & race-condition test suite](tests/report.test.mjs)
+- [Automated regression and request handling tests](tests/report.test.mjs)
+- [Independent review cases](tests/LIFEBridge_review.test.mjs)
 - [Third-party notices](public/THIRD-PARTY-NOTICES.txt)
 
 ## Background and directory sources

@@ -613,8 +613,26 @@ const floodContextPattern =
 const trappedPattern =
   /\b(?:stranded|trapped|stuck|marooned|cut off|phans[aei]?|fans[aei]?)\b|फ[ँं]?स[ाेी]?/i
 
-const roadBlockedPattern =
-  /(?:\b(?:road|street|highway|bridge|lane|route|way|access|sadak|rasta|pul)\b|रास्ता|सड़क|सडक|पुल|मार्ग).{0,22}\b(?:blocked|closed|cut off|impassable|band)\b|\b(?:blocked|closed)\s+(?:road|street|highway|bridge|lane|route)\b|(?:रास्ता|सड़क|सडक|पुल|मार्ग).{0,16}बंद/i
+const routeNoun = String.raw`(?:\b(?:roads?|streets?|highways?|bridges?|lanes?|routes?|way|access|sadak|rasta|pul)\b|रास्ता|सड़क|सडक|पुल|मार्ग)`
+const roadBlockedPattern = new RegExp(
+  [
+    String.raw`${routeNoun}.{0,22}?\b(?:blocked|closed|cut off|impassable|band)\b`,
+    String.raw`\b(?:blocked|closed)\s+${routeNoun}`,
+    /(?:रास्ता|सड़क|सडक|पुल|मार्ग).{0,16}बंद/.source,
+  ].join('|'),
+  'i',
+)
+
+// A cut-off route alone says nothing about the number or presence of stranded people.
+const cutOffRoute = new RegExp(
+  String.raw`${routeNoun}(?:\s+(?:is|are|was|were|has|have|been|remain|remains|now|still|completely|not|no longer)){0,4}\s+cut off\b`,
+  'gi',
+)
+function matchTrappedPeople(text: string) {
+  if (!/cut off/i.test(text)) return text.match(trappedPattern)
+  // Keep the character positions used by isNegatedAround for the remaining words.
+  return text.replace(cutOffRoute, (phrase) => ' '.repeat(phrase.length)).match(trappedPattern)
+}
 
 const noInjuryPattern =
   /\bno (?:reports? of )?injur|\bnobody (?:is |was )?(?:hurt|injured)|\bno one (?:is |was )?(?:hurt|injured)|\bno casualties\b|घायल होने की खबर नहीं|किसी को(?: भी)? चोट नहीं|कोई(?: भी)? घायल नहीं|चोट नहीं(?:\s+(?:लगी|आई|है))|\b(?:kisi ko(?: bhi)? chot nahi|koi(?: bhi)? ghayal nahi|chot nahi(?: lagi| aayi| hai)?)\b/i
@@ -735,7 +753,7 @@ function scanClaims(normalized: string, isStale: boolean, singleMessageGate: str
     const sentenceIsReceiptOnly =
       /\breceived\b.*today/i.test(sentence) &&
       !risingPhrasePattern.test(sentence) &&
-      !trappedPattern.test(sentence)
+      !matchTrappedPeople(sentence)
 
     // Evaluate whether any clause within THIS sentence declares an active hazard timing cue.
     let sentenceLive = false
@@ -746,7 +764,7 @@ function scanClaims(normalized: string, isStale: boolean, singleMessageGate: str
         cLoc.scenes.length === 0 &&
         !risingPhrasePattern.test(c) &&
         !floodContextPattern.test(c) &&
-        !trappedPattern.test(c) &&
+        !matchTrappedPeople(c) &&
         !roadBlockedPattern.test(c) &&
         !collisionPattern.test(c) &&
         !missingPattern.test(c) &&
@@ -887,7 +905,7 @@ function scanClaims(normalized: string, isStale: boolean, singleMessageGate: str
       }
 
       let trappedPositiveHere = false
-      const trappedMatch = clause.match(trappedPattern)
+      const trappedMatch = matchTrappedPeople(clause)
       if (trappedMatch) {
         const { negated, ceased } = isNegatedAround(
           clause,

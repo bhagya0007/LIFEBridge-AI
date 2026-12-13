@@ -1632,3 +1632,63 @@ test('Phase 6.2 B: urgencyReason explains water-level updates consistently in EN
     assert.match(urgencyReason(mediaWater, true), /जल स्तर को लेकर विरोधी दावे/)
   }
 })
+
+test('School flood: the message retains all three reported hazards through review', () => {
+  const brief = localBrief([
+    'Children are stuck near the school, roads are blocked and water levels are rising.',
+  ])
+  assert.equal(brief.kind, 'flood')
+  assert.ok(brief.urgent && brief.trapped && brief.rising && brief.blocked && brief.children)
+  assert.equal(brief.scene, '')
+  assert.deepEqual(brief.counts, [])
+  assert.match(summary(brief, false), /road is blocked/i)
+  assert.match(actionPlan(brief, 'remote', false).join(' '), /blocked access/i)
+  assert.match(draft(brief, true, false, 'remote', '', ''), /रास्ता बंद/)
+  assert.ok(evidenceItems(brief.facts[0], brief.metas[0], false).includes('Road blocked'))
+})
+
+test('Access descriptions preserve plural routes, negation and changes in both word orders', () => {
+  for (const msg of [
+    'Streets are closed.',
+    'Blocked roads near the school.',
+    'Both bridges are impassable.',
+    'Roads band hain.',
+    'सड़कें बंद हैं।',
+  ]) {
+    assert.equal(localBrief([msg]).blocked, true, msg)
+  }
+  for (const msg of [
+    'Roads are not blocked.',
+    'No blocked roads.',
+    'The bridges are not closed.',
+  ]) {
+    const b = localBrief([msg])
+    assert.ok(b.negatedBlocked && !b.blocked, msg)
+  }
+  const update = localBrief(['Roads are no longer blocked.'])
+  assert.ok(update.roadCleared && !update.blocked && !update.waterStoppedRising)
+  for (const msg of [
+    'The school is closed.',
+    'The broadcast is blocked.',
+    'Children are safe near the road.',
+  ]) {
+    assert.equal(localBrief([msg]).blocked, false, msg)
+  }
+})
+
+test('A cut-off road alone does not establish that people are stranded', () => {
+  for (const msg of [
+    'The bridge is cut off.',
+    'Access roads have been cut off.',
+    'Both routes are now cut off.',
+  ]) {
+    const b = localBrief([msg])
+    assert.equal(b.blocked, true, msg)
+    assert.equal(b.trapped, false, msg)
+    assert.equal(b.urgent, false, msg)
+  }
+  const b = localBrief(['The roads are cut off and children are trapped.'])
+  assert.ok(b.blocked && b.trapped && b.urgent)
+  const isolated = localBrief(['Three people are cut off near the school.'])
+  assert.ok(isolated.trapped && isolated.urgent && !isolated.blocked)
+})
