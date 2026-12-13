@@ -1,7 +1,10 @@
 // Evidence formatting, context-aware action plans, and privacy-filtered draft generators.
 import {
   areInjuryClaimsCoveringGates,
+  bi,
   cities,
+  enListFormat,
+  isMediaWaterConflict,
   labels,
   recommended,
   unique,
@@ -12,11 +15,6 @@ import {
   type SourceMeta,
 } from './combine.ts'
 import { warning, missingDetails, summary, title } from './narrative.ts'
-
-const enListFormat = new Intl.ListFormat('en')
-const bi = (h: boolean, en: string, hi: string) => (h ? hi : en)
-const isMediaWaterConflict = (b: Brief) =>
-  !b.hasExplicitWaterUpdateCue && b.metas.some((m) => m.isMedia)
 
 export function formatScopedInjury(claim: InjuryClaim, h: boolean): string {
   const loc =
@@ -100,6 +98,52 @@ function buildGateAndPeopleEvidence(
   return [...gateItems, ...peopleItems]
 }
 
+function buildSourceHazardEvidence(
+  fact: Fact,
+  meta: SourceMeta | undefined,
+  scopedClaims: InjuryClaim[],
+  h: boolean,
+): string[] {
+  const statusChangedLabel =
+    fact.statusChanged &&
+    !meta?.waterStoppedRising &&
+    !meta?.roadCleared &&
+    !meta?.trappedResolved &&
+    (fact.kind === 'flood'
+      ? bi(h, 'Water no longer rising (changed)', 'पानी अब नहीं बढ़ रहा (स्थिति बदली)')
+      : bi(h, 'Situation changed', 'स्थिति बदली'))
+
+  const pairs: Array<[unknown, string]> = [
+    [fact.rising, bi(h, 'Rising water', 'पानी बढ़ रहा है')],
+    [
+      meta?.waterStoppedRising,
+      bi(h, 'Water no longer rising (changed)', 'पानी अब नहीं बढ़ रहा (स्थिति बदली)'),
+    ],
+    [meta?.roadCleared, bi(h, 'Road cleared / no longer blocked', 'रास्ता अब खुला (स्थिति बदली)')],
+    [meta?.trappedResolved, bi(h, 'Reported no longer trapped', 'फँसे न होने की सूचना (स्थिति बदली)')],
+    [statusChangedLabel, statusChangedLabel || ''],
+    [meta?.negatedRising, bi(h, 'Water not rising', 'पानी नहीं बढ़ रहा')],
+    [fact.trapped, bi(h, 'Possibly stranded', 'फँसे होने की सूचना')],
+    [meta?.negatedTrapped, bi(h, 'No one reported trapped', 'कोई फँसा नहीं बताया गया')],
+    [fact.blocked, bi(h, 'Road blocked', 'रास्ता बंद')],
+    [meta?.negatedBlocked, bi(h, 'Road not blocked', 'रास्ता बंद नहीं')],
+    [meta?.negatedFlood, bi(h, 'No flooding reported', 'बाढ़ नहीं बताई गई')],
+  ]
+  const out = pairs.filter(([flag]) => Boolean(flag)).map(([, label]) => label)
+
+  for (const c of scopedClaims) out.push(formatScopedInjury(c, h))
+  if (meta?.injuryReported && !scopedClaims.some((c) => c.status === 'injured')) {
+    out.push(bi(h, 'Injury reported', 'घायल / चोट की सूचना'))
+  }
+  if (fact.noInjuryReport && !scopedClaims.some((c) => c.status === 'none')) {
+    out.push(bi(h, 'No reports of injuries', 'चोट की सूचना नहीं'))
+  }
+  if (fact.needsWater) out.push(bi(h, 'Needs drinking water', 'पीने का पानी चाहिए'))
+  if (fact.correction) out.push(bi(h, 'Correction', 'सुधार'))
+  if (fact.uncertain) out.push(bi(h, 'Uncertain', 'अनिश्चित'))
+  return out
+}
+
 /** Build ordered, human-readable evidence items for a single source card. */
 export function evidenceItems(fact: Fact, meta: SourceMeta | undefined, h: boolean): string[] {
   const gates = unique([...fact.gates, ...(meta?.gates ?? []), fact.gate])
@@ -110,50 +154,19 @@ export function evidenceItems(fact: Fact, meta: SourceMeta | undefined, h: boole
   const dates = unique([...fact.dates, fact.date])
   const scopedClaims = (meta?.injuryClaims ?? []).filter((c) => c.scopeType !== 'global')
 
-  const statusChangedLabel =
-    fact.statusChanged &&
-    !meta?.waterStoppedRising &&
-    !meta?.roadCleared &&
-    !meta?.trappedResolved &&
-    (fact.kind === 'flood'
-      ? bi(h, 'Water no longer rising (changed)', 'पानी अब नहीं बढ़ रहा (स्थिति बदली)')
-      : bi(h, 'Situation changed', 'स्थिति बदली'))
-
-  const items: Array<string | false | undefined> = [
-    fact.kind !== 'other' && labels[fact.kind][+h],
-    senders.length > 0 && bi(h, 'Sender — ', 'भेजने वाला — ') + senders.join(' / '),
-    scenes.length > 0 && bi(h, 'Scene — ', 'घटना — ') + scenes.join(' / '),
-    places.length > 0 && places.join(' · '),
+  const populated = [
+    fact.kind !== 'other' ? labels[fact.kind][+h] : '',
+    senders.length > 0 ? bi(h, 'Sender — ', 'भेजने वाला — ') + senders.join(' / ') : '',
+    scenes.length > 0 ? bi(h, 'Scene — ', 'घटना — ') + scenes.join(' / ') : '',
+    places.length > 0 ? places.join(' · ') : '',
     ...buildGateAndPeopleEvidence(fact, meta, gates, counts, scopedClaims, h),
-    dates.length > 0 && dates.join(' / '),
-    meta &&
-      meta.temporalRefs.length > 0 &&
-      bi(h, 'Timeframe: ', 'समय संकेत: ') + meta.temporalRefs.join(', '),
-    fact.rising && bi(h, 'Rising water', 'पानी बढ़ रहा है'),
-    meta?.waterStoppedRising &&
-      bi(h, 'Water no longer rising (changed)', 'पानी अब नहीं बढ़ रहा (स्थिति बदली)'),
-    meta?.roadCleared && bi(h, 'Road cleared / no longer blocked', 'रास्ता अब खुला (स्थिति बदली)'),
-    meta?.trappedResolved && bi(h, 'Reported no longer trapped', 'फँसे न होने की सूचना (स्थिति बदली)'),
-    statusChangedLabel,
-    meta?.negatedRising && bi(h, 'Water not rising', 'पानी नहीं बढ़ रहा'),
-    fact.trapped && bi(h, 'Possibly stranded', 'फँसे होने की सूचना'),
-    meta?.negatedTrapped && bi(h, 'No one reported trapped', 'कोई फँसा नहीं बताया गया'),
-    fact.blocked && bi(h, 'Road blocked', 'रास्ता बंद'),
-    meta?.negatedBlocked && bi(h, 'Road not blocked', 'रास्ता बंद नहीं'),
-    meta?.negatedFlood && bi(h, 'No flooding reported', 'बाढ़ नहीं बताई गई'),
-    ...scopedClaims.map((c) => formatScopedInjury(c, h)),
-    meta?.injuryReported &&
-      !scopedClaims.some((c) => c.status === 'injured') &&
-      bi(h, 'Injury reported', 'घायल / चोट की सूचना'),
-    fact.noInjuryReport &&
-      !scopedClaims.some((c) => c.status === 'none') &&
-      bi(h, 'No reports of injuries', 'चोट की सूचना नहीं'),
-    fact.needsWater && bi(h, 'Needs drinking water', 'पीने का पानी चाहिए'),
-    fact.correction && bi(h, 'Correction', 'सुधार'),
-    fact.uncertain && bi(h, 'Uncertain', 'अनिश्चित'),
-  ]
+    dates.length > 0 ? dates.join(' / ') : '',
+    meta && meta.temporalRefs.length > 0
+      ? bi(h, 'Timeframe: ', 'समय संकेत: ') + meta.temporalRefs.join(', ')
+      : '',
+    ...buildSourceHazardEvidence(fact, meta, scopedClaims, h),
+  ].filter((v): v is string => Boolean(v))
 
-  const populated = items.filter((v): v is string => Boolean(v))
   if (populated.length > 0) {
     populated.push(bi(h, 'Verification status: Unconfirmed', 'पुष्टि स्थिति: अपुष्ट'))
   }
@@ -251,9 +264,7 @@ function formatLiveTrappedStep(b: Brief, h: boolean): string {
   return bi(h, 'people are reportedly stranded', 'लोगों के फँसे होने की सूचना है')
 }
 
-function formatReportedHazards(b: Brief, h: boolean): string[] {
-  const reported = b.stale && !b.urgent ? formatHistoricalHazards(b, h) : []
-
+function appendLiveWaterAndRoadHazards(b: Brief, h: boolean, reported: string[]) {
   if (!(b.stale && !b.urgent)) {
     if (b.trapped) reported.push(formatLiveTrappedStep(b, h))
     if (b.waterStatusConflict) {
@@ -289,7 +300,9 @@ function formatReportedHazards(b: Brief, h: boolean): string[] {
   } else if (b.roadCleared && !b.blocked) {
     reported.push(bi(h, 'the road is reported no longer blocked', 'रास्ता अब खुला बताया गया है'))
   }
+}
 
+function appendInjuryAndNeedsHazards(b: Brief, h: boolean, reported: string[]) {
   if (b.injuryConflict) {
     reported.push(
       bi(
@@ -320,6 +333,12 @@ function formatReportedHazards(b: Brief, h: boolean): string[] {
   if (b.waterStoppedRising && !b.rising) {
     reported.push(bi(h, 'water is reported as no longer rising', 'पानी अब नहीं बढ़ रहा बताया गया है'))
   }
+}
+
+function formatReportedHazards(b: Brief, h: boolean): string[] {
+  const reported = b.stale && !b.urgent ? formatHistoricalHazards(b, h) : []
+  appendLiveWaterAndRoadHazards(b, h, reported)
+  appendInjuryAndNeedsHazards(b, h, reported)
   return reported
 }
 
@@ -410,33 +429,41 @@ export function actionPlan(
   return steps
 }
 
-function appendPrivateSiteDetails(b: Brief, h: boolean, out: string[]) {
-  if (b.sender) out.push(bi(h, 'Sender location — ', 'संदेश भेजने वाला — ') + b.sender + '.')
-  const scopedClaims = b.injuryClaims.filter((c) => c.scopeType !== 'global')
+function appendPrivateGateDetails(
+  b: Brief,
+  scopedClaims: InjuryClaim[],
+  h: boolean,
+  out: string[],
+) {
   const showLegacyGateList =
     b.gates.length === 1
       ? !scopedClaims.some((c) => c.scopeType === 'gate' && c.scopeValue === b.gates[0])
       : b.gates.length > 1 &&
         (b.gateConflict || !areInjuryClaimsCoveringGates(scopedClaims, b.gates))
-  if (b.gates.length === 1 && showLegacyGateList) {
+  if (!showLegacyGateList) return
+  if (b.gates.length === 1) {
     out.push(bi(h, 'Reported gate ', 'बताया गया गेट ') + b.gates[0] + '.')
-  } else if (b.gates.length > 1 && showLegacyGateList) {
-    if (b.originalGate && b.corrected) {
-      out.push(
-        bi(
-          h,
-          `Original gate: Gate ${b.originalGate}. Reported alternative: Gate ${b.corrected}.`,
-          `मूल गेट: गेट ${b.originalGate}। बाद में बताया गया गेट: गेट ${b.corrected}।`,
-        ),
-      )
-    } else {
-      out.push(
-        bi(h, 'Reported gates: ', 'बताए गए गेट: ') +
-          b.gates.map((g) => bi(h, 'Gate ', 'गेट ') + g).join(' / ') +
-          '.',
-      )
-    }
+  } else if (b.originalGate && b.corrected) {
+    out.push(
+      bi(
+        h,
+        `Original gate: Gate ${b.originalGate}. Reported alternative: Gate ${b.corrected}.`,
+        `मूल गेट: गेट ${b.originalGate}। बाद में बताया गया गेट: गेट ${b.corrected}।`,
+      ),
+    )
+  } else {
+    out.push(
+      bi(h, 'Reported gates: ', 'बताए गए गेट: ') +
+        b.gates.map((g) => bi(h, 'Gate ', 'गेट ') + g).join(' / ') +
+        '.',
+    )
   }
+}
+
+function appendPrivateSiteDetails(b: Brief, h: boolean, out: string[]) {
+  if (b.sender) out.push(bi(h, 'Sender location — ', 'संदेश भेजने वाला — ') + b.sender + '.')
+  const scopedClaims = b.injuryClaims.filter((c) => c.scopeType !== 'global')
+  appendPrivateGateDetails(b, scopedClaims, h, out)
   if (scopedClaims.length > 0) {
     out.push(
       bi(h, 'Reported details by site: ', 'स्थान के अनुसार विवरण: ') +

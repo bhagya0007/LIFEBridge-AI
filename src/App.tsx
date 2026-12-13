@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   BookOpen,
   ChevronDown,
@@ -49,6 +49,127 @@ const createInitialSessionState = (): SessionState => ({
   errorKind: null,
 })
 
+const AppHeader = memo(function AppHeader({
+  h,
+  onDirectory,
+  onGuide,
+  onToggleLang,
+}: {
+  h: boolean
+  onDirectory: () => void
+  onGuide: () => void
+  onToggleLang: () => void
+}) {
+  return (
+    <header className="top">
+      <div className="row container bar">
+        <div className="brand row">
+          <Mark />
+          <span>
+            LIFE<span>Bridge</span>
+          </span>
+          <b>AI</b>
+        </div>
+        <nav className="row links" aria-label={h ? 'सहायता' : 'Help'}>
+          <button type="button" className="plain" onClick={onDirectory}>
+            <BookOpen />
+            {h ? 'निर्देशिका' : 'Help directory'}
+          </button>
+          <button type="button" className="plain" onClick={onGuide}>
+            <CircleHelp />
+            {h ? 'कैसे काम करता है' : 'How it works'}
+          </button>
+        </nav>
+        <div className="row right">
+          <button
+            type="button"
+            className="plain lang"
+            lang={h ? 'en' : 'hi'}
+            onClick={onToggleLang}
+          >
+            <Languages />
+            {h ? 'English' : 'हिन्दी'}
+          </button>
+          <button
+            type="button"
+            className="emergency"
+            aria-label={h ? 'आपातकाल 112 की जानकारी' : 'Emergency 112 information'}
+            onClick={onDirectory}
+          >
+            <Phone />
+            <span>{h ? 'आपातकाल' : 'Emergency'}</span> 112
+          </button>
+        </div>
+      </div>
+    </header>
+  )
+})
+
+const WorkspaceHeading = memo(function WorkspaceHeading({
+  h,
+  onCases,
+  onNew,
+}: {
+  h: boolean
+  onCases: () => void
+  onNew: () => void
+}) {
+  return (
+    <div className="heading row between">
+      <div>
+        <h1>{h ? 'घटना की रिपोर्ट' : 'Incident workspace'}</h1>
+        <p>
+          {h
+            ? 'अलग-अलग संदेशों को एक स्पष्ट रिपोर्ट में बदलें।'
+            : 'Turn scattered messages into a clear, shareable report.'}
+        </p>
+      </div>
+      <div className="row tools">
+        <button type="button" className="outline" onClick={onCases}>
+          <Layers3 />
+          {h ? 'उदाहरण देखें' : 'Try a sample'}
+          <ChevronDown size={16} />
+        </button>
+        <button type="button" className="new" onClick={onNew}>
+          <Plus />
+          {h ? 'नई रिपोर्ट' : 'New report'}
+        </button>
+      </div>
+    </div>
+  )
+})
+
+const WorkspaceFooter = memo(function WorkspaceFooter({
+  h,
+  onGuide,
+  onNew,
+}: {
+  h: boolean
+  onGuide: () => void
+  onNew: () => void
+}) {
+  return (
+    <footer className="row between">
+      <span className="row">
+        <LockKeyhole />
+        {h
+          ? 'केवल काल्पनिक उदाहरणों के लिए। कोई अनुरोध नहीं भेजा जाता।'
+          : 'Use fictional data only. This demo cannot dispatch help.'}
+      </span>
+      <span className="row">
+        <button type="button" className="plain mobile-help" onClick={onGuide}>
+          <CircleHelp />
+          {h ? 'जानकारी' : 'How it works'}
+        </button>
+        <button type="button" className="plain" onClick={onNew}>
+          <RotateCcw />
+          {h ? 'साफ़ करें' : 'Clear workspace'}
+        </button>
+      </span>
+    </footer>
+  )
+})
+
 export function App() {
   const [h, setH] = useState(false)
   const [panel, setPanel] = useState<Panel | null>(null)
@@ -85,6 +206,17 @@ export function App() {
   }, [status, revision])
 
   const close = useCallback(() => setPanel(null), [])
+  const openDirectory = useCallback(() => setPanel('directory'), [])
+  const openGuide = useCallback(() => setPanel('guide'), [])
+  const openCases = useCallback(() => setPanel('cases'), [])
+  const openConsent = useCallback(() => setPanel('consent'), [])
+  const openReview = useCallback(() => setPanel('review'), [])
+  const openNew = useCallback(() => setPanel('new'), [])
+
+  const toggleLang = useCallback(() => {
+    setStatus('')
+    setH((v) => !v)
+  }, [])
 
   const cancelConsent = useCallback(() => {
     close()
@@ -175,6 +307,8 @@ export function App() {
     [session],
   )
 
+  const updateSite = useCallback((nextSite: string) => session.setSite(nextSite), [session])
+
   const names = useMemo<Record<Panel, string>>(
     () => ({
       guide: h ? 'कैसे काम करता है' : 'How it works',
@@ -193,91 +327,30 @@ export function App() {
   )
   const textCount = useMemo(() => state.messages.filter((m) => m.trim()).length, [state.messages])
   const hasInput = Boolean(textCount > 0 || state.files.length)
+  const startNewReport = useCallback(
+    () => (hasInput ? setPanel('new') : load(-1)),
+    [hasInput, load],
+  )
+  const retryConsent = ready ? openConsent : undefined
 
   return (
     <>
-      <header className="top">
-        <div className="row container bar">
-          <div className="brand row">
-            <Mark />
-            <span>
-              LIFE<span>Bridge</span>
-            </span>
-            <b>AI</b>
-          </div>
-          <nav className="row links" aria-label={h ? 'सहायता' : 'Help'}>
-            <button type="button" className="plain" onClick={() => setPanel('directory')}>
-              <BookOpen />
-              {h ? 'निर्देशिका' : 'Help directory'}
-            </button>
-            <button type="button" className="plain" onClick={() => setPanel('guide')}>
-              <CircleHelp />
-              {h ? 'कैसे काम करता है' : 'How it works'}
-            </button>
-          </nav>
-          <div className="row right">
-            <button
-              type="button"
-              className="plain lang"
-              lang={h ? 'en' : 'hi'}
-              onClick={() => {
-                setStatus('')
-                setH((v) => !v)
-              }}
-            >
-              <Languages />
-              {h ? 'English' : 'हिन्दी'}
-            </button>
-            <button
-              type="button"
-              className="emergency"
-              aria-label={h ? 'आपातकाल 112 की जानकारी' : 'Emergency 112 information'}
-              onClick={() => setPanel('directory')}
-            >
-              <Phone />
-              <span>{h ? 'आपातकाल' : 'Emergency'}</span> 112
-            </button>
-          </div>
-        </div>
-      </header>
+      <AppHeader h={h} onDirectory={openDirectory} onGuide={openGuide} onToggleLang={toggleLang} />
       <main className="container">
-        <div className="heading row between">
-          <div>
-            <h1>{h ? 'घटना की रिपोर्ट' : 'Incident workspace'}</h1>
-            <p>
-              {h
-                ? 'अलग-अलग संदेशों को एक स्पष्ट रिपोर्ट में बदलें।'
-                : 'Turn scattered messages into a clear, shareable report.'}
-            </p>
-          </div>
-          <div className="row tools">
-            <button type="button" className="outline" onClick={() => setPanel('cases')}>
-              <Layers3 />
-              {h ? 'उदाहरण देखें' : 'Try a sample'}
-              <ChevronDown size={16} />
-            </button>
-            <button
-              type="button"
-              className="new"
-              onClick={() => (hasInput ? setPanel('new') : load(-1))}
-            >
-              <Plus />
-              {h ? 'नई रिपोर्ट' : 'New report'}
-            </button>
-          </div>
-        </div>
+        <WorkspaceHeading h={h} onCases={openCases} onNew={startNewReport} />
         <div className="workspace">
           <Sources
             key={version}
             h={h}
             role={state.role}
             messages={state.messages}
+            textCount={textCount}
             files={state.files}
             busy={state.busy}
             ready={ready}
             refresh={refresh}
             stale={!state.brief}
-            ask={() => setPanel('consent')}
+            ask={openConsent}
             error={errorText}
             changeRole={editRole}
             change={editMessages}
@@ -301,10 +374,10 @@ export function App() {
                 files={state.files}
                 outcome={state.outcome}
                 errorMessage={errorText}
-                onRetry={ready ? () => setPanel('consent') : undefined}
+                onRetry={retryConsent}
                 site={state.site}
-                change={(nextSite) => session.setSite(nextSite)}
-                review={() => setPanel('review')}
+                change={updateSite}
+                review={openReview}
               />
             ) : (
               <Blank
@@ -314,29 +387,12 @@ export function App() {
                 mediaCount={state.files.length}
                 outcome={state.outcome}
                 errorMessage={errorText}
-                onRetry={ready ? () => setPanel('consent') : undefined}
+                onRetry={retryConsent}
               />
             )}
           </div>
         </div>
-        <footer className="row between">
-          <span className="row">
-            <LockKeyhole />
-            {h
-              ? 'केवल काल्पनिक उदाहरणों के लिए। कोई अनुरोध नहीं भेजा जाता।'
-              : 'Use fictional data only. This demo cannot dispatch help.'}
-          </span>
-          <span className="row">
-            <button type="button" className="plain mobile-help" onClick={() => setPanel('guide')}>
-              <CircleHelp />
-              {h ? 'जानकारी' : 'How it works'}
-            </button>
-            <button type="button" className="plain" onClick={() => setPanel('new')}>
-              <RotateCcw />
-              {h ? 'साफ़ करें' : 'Clear workspace'}
-            </button>
-          </span>
-        </footer>
+        <WorkspaceFooter h={h} onGuide={openGuide} onNew={openNew} />
       </main>
       <div className="toast" role="status">
         {status}

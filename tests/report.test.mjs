@@ -1699,4 +1699,13 @@ test('Code quality and efficiency invariants: single-pass action plan, precompil
   const entryCode = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8')
   assert.match(entryCode, /\buseMemo\b/)
   assert.match(entryCode, /\buseCallback\b/)
+
+  const vercel = JSON.parse(readFileSync(new URL('../vercel.json', import.meta.url), 'utf8'))
+  assert.ok(
+    vercel.headers.some(
+      (h) =>
+        h.source === '/assets/(.*)' &&
+        h.headers.some((hdr) => hdr.key === 'Cache-Control' && /immutable/.test(hdr.value)),
+    ),
+  )
 })

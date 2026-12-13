@@ -351,6 +351,21 @@ export function extractLocations(clauses: string[]): { scenes: string[]; senders
   return { scenes, senders }
 }
 
+function isReplacedGateContext(before: string, after: string): boolean {
+  return (
+    /\b(?:instead of|rather than|in place of|replac(?:ing|ed))\s*$/i.test(before) ||
+    /^\s*(?:की जगह|के बजाय|के बदले|\b(?:ki jagah|ke bajay|ke badle)\b)/i.test(after)
+  )
+}
+
+function isRetractedGateContext(before: string, after: string, hasSecond: boolean): boolean {
+  return (
+    /\b(?:not|no|never|wrong|nahi|nahin|pehle)\s*(?:at|on)?\s*$/i.test(before) ||
+    /^\s*(?:nahi|nahin|nhi|नहीं|tha|था)\b/i.test(after) ||
+    (/गलती से|wrong gate/i.test(before) && !hasSecond)
+  )
+}
+
 export function scanClauseGates(clause: string) {
   const gates: string[] = []
   const retracted: string[] = []
@@ -358,39 +373,26 @@ export function scanClauseGates(clause: string) {
   let hasPair = false
 
   for (const m of clause.matchAll(gatePattern)) {
+    const first = parseNumberToken(m[1] || '')
+    if (!first) continue
     const idx = m.index ?? 0
     const before = clause.slice(Math.max(0, idx - 28), idx)
     const after = clause.slice(idx + m[0].length, idx + m[0].length + 28)
-
-    const first = parseNumberToken(m[1] || '')
     const second = parseNumberToken(m[2] || '')
-    if (!first) continue
 
-    const isReplacedOriginal =
-      /\b(?:instead of|rather than|in place of|replac(?:ing|ed))\s*$/i.test(before) ||
-      /^\s*(?:की जगह|के बजाय|के बदले|\b(?:ki jagah|ke bajay|ke badle)\b)/i.test(after)
-    if (isReplacedOriginal) {
+    if (isReplacedGateContext(before, after)) {
       originals.push(first)
       if (second) {
         hasPair = true
         pushUnique(gates, second)
       }
-      continue
-    }
-
-    const isRetracted =
-      /\b(?:not|no|never|wrong|nahi|nahin|pehle)\s*(?:at|on)?\s*$/i.test(before) ||
-      /^\s*(?:nahi|nahin|nhi|नहीं|tha|था)\b/i.test(after) ||
-      (/गलती से|wrong gate/i.test(before) && !second)
-
-    if (isRetracted) {
+    } else if (isRetractedGateContext(before, after, Boolean(second))) {
       pushUnique(retracted, first)
-      continue
+    } else {
+      if (second) hasPair = true
+      pushUnique(gates, first)
+      if (second) pushUnique(gates, second)
     }
-
-    if (second) hasPair = true
-    pushUnique(gates, first)
-    if (second) pushUnique(gates, second)
   }
 
   return { gates, retracted, originals, hasPair }
@@ -409,6 +411,57 @@ export function areInjuryClaimsCoveringGates(claims: InjuryClaim[], gateList: st
   return gateList.every((g) => byGate.has(g))
 }
 
+type GateAccumulator = {
+  gates: string[]
+  retractedGates: string[]
+  originalGate: string
+  alternativeGate: string
+  correctedGate: string
+  isCorrection: boolean
+  conflictingClaim: boolean
+  hasPair: boolean
+  hasSecondSource: boolean
+  hasSameClauseMultiGate: boolean
+  hasRetracted: boolean
+}
+
+function applyScannedClauseGates(clause: string, acc: GateAccumulator) {
+  const clauseHasCorrection = correctionPattern.test(clause)
+  if (secondSourceCuePattern.test(clause)) {
+    acc.conflictingClaim = true
+    acc.hasSecondSource = true
+  }
+
+  const scanned = scanClauseGates(clause)
+  for (const r of scanned.retracted) {
+    acc.hasRetracted = true
+    pushUnique(acc.retractedGates, r)
+  }
+  if (scanned.originals.length > 0) {
+    acc.conflictingClaim = true
+    acc.isCorrection = true
+    for (const orig of scanned.originals) {
+      if (!acc.gates.includes(orig)) acc.gates.unshift(orig)
+    }
+  }
+  if (scanned.hasPair) acc.hasPair = true
+  if (scanned.gates.length > 1) acc.hasSameClauseMultiGate = true
+  for (const g of scanned.gates) pushUnique(acc.gates, g)
+
+  if (scanned.originals.length > 0) {
+    acc.originalGate = scanned.originals[scanned.originals.length - 1]
+    const replacement = scanned.gates.find((g) => g !== acc.originalGate)
+    if (replacement) {
+      acc.alternativeGate = replacement
+      acc.correctedGate = replacement
+    }
+  } else if (clauseHasCorrection && scanned.gates.length === 1) {
+    acc.isCorrection = true
+    acc.correctedGate = scanned.gates[0]
+    acc.alternativeGate = scanned.gates[0]
+  }
+}
+
 /**
  * Extract gate candidates in reported order while preserving original claims referenced in
  * replacements ("Gate 5 instead of Gate 3") and ignoring explicit single-source retractions.
@@ -423,74 +476,40 @@ export function extractGates(clauses: string[]): {
   conflictingClaim: boolean
   gateAlternative: boolean
 } {
-  const gates: string[] = []
-  const retractedGates: string[] = []
-  let originalGate = ''
-  let alternativeGate = ''
-  let correctedGate = ''
-  let isCorrection = false
-  let conflictingClaim = false
-  let hasPair = false
-  let hasSecondSource = false
-  let hasSameClauseMultiGate = false
-  let hasRetracted = false
-
-  for (const clause of clauses) {
-    const clauseHasCorrection = correctionPattern.test(clause)
-    if (secondSourceCuePattern.test(clause)) {
-      conflictingClaim = true
-      hasSecondSource = true
-    }
-
-    const scanned = scanClauseGates(clause)
-    for (const r of scanned.retracted) {
-      hasRetracted = true
-      pushUnique(retractedGates, r)
-    }
-    if (scanned.originals.length > 0) {
-      conflictingClaim = true
-      isCorrection = true
-      for (const orig of scanned.originals) {
-        if (!gates.includes(orig)) gates.unshift(orig)
-      }
-    }
-    if (scanned.hasPair) hasPair = true
-    if (scanned.gates.length > 1) hasSameClauseMultiGate = true
-    for (const g of scanned.gates) pushUnique(gates, g)
-
-    if (scanned.originals.length > 0) {
-      originalGate = scanned.originals[scanned.originals.length - 1]
-      const replacement = scanned.gates.find((g) => g !== originalGate)
-      if (replacement) {
-        alternativeGate = replacement
-        correctedGate = replacement
-      }
-    } else if (clauseHasCorrection && scanned.gates.length === 1) {
-      isCorrection = true
-      correctedGate = scanned.gates[0]
-      alternativeGate = scanned.gates[0]
-    }
+  const acc: GateAccumulator = {
+    gates: [],
+    retractedGates: [],
+    originalGate: '',
+    alternativeGate: '',
+    correctedGate: '',
+    isCorrection: false,
+    conflictingClaim: false,
+    hasPair: false,
+    hasSecondSource: false,
+    hasSameClauseMultiGate: false,
+    hasRetracted: false,
   }
+  for (const clause of clauses) applyScannedClauseGates(clause, acc)
 
-  if (hasRetracted && gates.length === 1) {
-    isCorrection = true
-    correctedGate = gates[0]
+  if (acc.hasRetracted && acc.gates.length === 1) {
+    acc.isCorrection = true
+    acc.correctedGate = acc.gates[0]
   }
   const gateAlternative =
-    hasPair ||
-    hasSameClauseMultiGate ||
-    (isCorrection && gates.length > 1) ||
-    (hasSecondSource && gates.length > 1)
-  if (gates.length > 1) conflictingClaim = true
+    acc.hasPair ||
+    acc.hasSameClauseMultiGate ||
+    (acc.isCorrection && acc.gates.length > 1) ||
+    (acc.hasSecondSource && acc.gates.length > 1)
+  if (acc.gates.length > 1) acc.conflictingClaim = true
 
   return {
-    gates,
-    originalGate,
-    alternativeGate,
-    correctedGate,
-    retractedGates,
-    isCorrection,
-    conflictingClaim,
+    gates: acc.gates,
+    originalGate: acc.originalGate,
+    alternativeGate: acc.alternativeGate,
+    correctedGate: acc.correctedGate,
+    retractedGates: acc.retractedGates,
+    isCorrection: acc.isCorrection,
+    conflictingClaim: acc.conflictingClaim,
     gateAlternative,
   }
 }

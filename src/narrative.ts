@@ -1,10 +1,13 @@
 // Bilingual English and Hindi summaries, warnings, assessments, missing details, and follow-ups.
-import { isSingleCityFloodRelief, labels, type Brief, type Kind } from './combine.ts'
-
-const enListFormat = new Intl.ListFormat('en')
-const bi = (h: boolean, en: string, hi: string) => (h ? hi : en)
-const isMediaWaterConflict = (b: Brief) =>
-  !b.hasExplicitWaterUpdateCue && b.metas.some((m) => m.isMedia)
+import {
+  bi,
+  enListFormat,
+  isMediaWaterConflict,
+  isSingleCityFloodRelief,
+  labels,
+  type Brief,
+  type Kind,
+} from './combine.ts'
 
 export function title(b: Brief, h: boolean): string {
   return b.kind === 'flood' && b.places.includes('School')
@@ -53,11 +56,7 @@ const fallbackSummaryMap: Record<Kind, [string, string]> = {
   ],
 }
 
-function collectSummaryClauses(
-  b: Brief,
-  h: boolean,
-): { pos: string[]; obs: string[]; standalone?: string } {
-  const pos: string[] = []
+function appendPrimaryHazardClauses(b: Brief, h: boolean, pos: string[]) {
   if (b.waterStatusConflict) {
     pos.push(
       isMediaWaterConflict(b)
@@ -94,7 +93,24 @@ function collectSummaryClauses(
       ),
     )
   }
+}
 
+function isStandaloneInjuryOnly(b: Brief, posCount: number): boolean {
+  if (posCount > 0) return false
+  return !(
+    b.needsWater ||
+    b.waterStoppedRising ||
+    b.roadCleared ||
+    b.trappedResolved ||
+    b.statusChanged ||
+    b.negatedTrapped ||
+    b.negatedRising ||
+    b.negatedBlocked ||
+    b.negatedFlood
+  )
+}
+
+function appendInjurySummaryClauses(b: Brief, h: boolean, pos: string[]): string | undefined {
   if (b.injuryConflict) {
     pos.push(
       bi(
@@ -103,35 +119,22 @@ function collectSummaryClauses(
         'चोट लगने की सूचना है, साथ ही चोट न होने का विरोधी दावा भी है',
       ),
     )
-  } else if (b.injuryReported && b.noInjuryReport) {
+    return undefined
+  }
+  if (b.injuryReported && b.noInjuryReport) {
     const oneInjured = b.injuredCounts.length === 1 && b.injuredCounts[0] === '1'
-    const onlyInjuryPair =
-      !pos.length &&
-      !b.needsWater &&
-      !b.waterStoppedRising &&
-      !b.roadCleared &&
-      !b.trappedResolved &&
-      !b.statusChanged &&
-      !b.negatedTrapped &&
-      !b.negatedRising &&
-      !b.negatedBlocked &&
-      !b.negatedFlood
-    if (onlyInjuryPair) {
-      return {
-        pos,
-        obs: [],
-        standalone: oneInjured
-          ? bi(
-              h,
-              'One person was reported injured. No injuries were reported at a separate location.',
-              'एक व्यक्ति के घायल होने की सूचना है। एक अलग स्थान पर किसी को चोट न होने की सूचना है।',
-            )
-          : bi(
-              h,
-              'Injuries were reported. No injuries were reported at a separate location.',
-              'घायल होने की सूचना है। एक अलग स्थान पर किसी को चोट न होने की सूचना है।',
-            ),
-      }
+    if (isStandaloneInjuryOnly(b, pos.length)) {
+      return oneInjured
+        ? bi(
+            h,
+            'One person was reported injured. No injuries were reported at a separate location.',
+            'एक व्यक्ति के घायल होने की सूचना है। एक अलग स्थान पर किसी को चोट न होने की सूचना है।',
+          )
+        : bi(
+            h,
+            'Injuries were reported. No injuries were reported at a separate location.',
+            'घायल होने की सूचना है। एक अलग स्थान पर किसी को चोट न होने की सूचना है।',
+          )
     }
     pos.push(
       oneInjured
@@ -146,15 +149,17 @@ function collectSummaryClauses(
             'घायल होने की सूचना है और एक अलग स्थान पर चोट न होने की सूचना है',
           ),
     )
-  } else if (b.injuryReported) {
+    return undefined
+  }
+  if (b.injuryReported) {
     pos.push(bi(h, 'injuries have been reported', 'घायल होने की सूचना है'))
   } else if (b.noInjuryReport) {
     pos.push(bi(h, 'no injuries have been reported', 'चोट की सूचना नहीं मिली है'))
   }
+  return undefined
+}
 
-  if (b.needsWater) pos.push(bi(h, 'drinking water is needed', 'पीने के पानी की ज़रूरत है'))
-
-  const obs: string[] = []
+function appendResolvedAndNegatedClauses(b: Brief, h: boolean, obs: string[]) {
   if (b.waterStoppedRising && !b.rising) {
     obs.push(bi(h, 'water is reported as no longer rising', 'पानी अब नहीं बढ़ रहा बताया गया है'))
   }
@@ -168,11 +173,26 @@ function collectSummaryClauses(
     obs.push(bi(h, 'the situation is reported to have changed', 'स्थिति बदलने की सूचना है'))
   }
   if (b.negatedTrapped) obs.push(bi(h, 'no one is reported trapped', 'कोई फँसा नहीं बताया गया है'))
-  if (b.negatedRising)
+  if (b.negatedRising) {
     obs.push(bi(h, 'water is not reported to be rising', 'पानी नहीं बढ़ रहा बताया गया है'))
-  if (b.negatedBlocked)
+  }
+  if (b.negatedBlocked) {
     obs.push(bi(h, 'the road is reported not blocked', 'रास्ता बंद नहीं बताया गया है'))
+  }
   if (b.negatedFlood) obs.push(bi(h, 'no flooding is reported', 'बाढ़ नहीं बताई गई है'))
+}
+
+function collectSummaryClauses(
+  b: Brief,
+  h: boolean,
+): { pos: string[]; obs: string[]; standalone?: string } {
+  const pos: string[] = []
+  appendPrimaryHazardClauses(b, h, pos)
+  const standalone = appendInjurySummaryClauses(b, h, pos)
+  if (standalone) return { pos, obs: [], standalone }
+  if (b.needsWater) pos.push(bi(h, 'drinking water is needed', 'पीने के पानी की ज़रूरत है'))
+  const obs: string[] = []
+  appendResolvedAndNegatedClauses(b, h, obs)
   return { pos, obs }
 }
 
@@ -221,8 +241,21 @@ function formatGateConflictWarning(b: Brief, h: boolean): string {
   return `${list}? ${tail}`
 }
 
-export function warning(b: Brief, h: boolean): string {
-  const out: string[] = []
+function formatStaleWarning(b: Brief, h: boolean): string {
+  if (b.dates.length) {
+    return bi(h, 'Original date supplied. Check the current status.', 'आज की स्थिति की पुष्टि करें।')
+  }
+  if (b.temporalRefs.length) {
+    return bi(
+      h,
+      `Report may be outdated (${b.temporalRefs.join(', ')}). Check the current status.`,
+      `संदेश पुराना हो सकता है (${b.temporalRefs.join(', ')})। वर्तमान स्थिति की पुष्टि करें।`,
+    )
+  }
+  return bi(h, 'Check the current status.', 'वर्तमान स्थिति की पुष्टि करें।')
+}
+
+function appendFieldDisagreementWarnings(b: Brief, h: boolean, out: string[]) {
   if (b.scenes.length > 1) {
     out.push(bi(h, 'Locations differ — ', 'अलग-अलग जगहें — ') + b.scenes.join(' / '))
   }
@@ -239,6 +272,9 @@ export function warning(b: Brief, h: boolean): string {
         bi(h, '. Check if these refer to one event.', '। एक ही घटना है या नहीं, जाँचें।'),
     )
   }
+}
+
+function appendHazardConflictWarnings(b: Brief, h: boolean, out: string[]) {
   if (b.waterStatusConflict) {
     out.push(
       isMediaWaterConflict(b)
@@ -265,34 +301,24 @@ export function warning(b: Brief, h: boolean): string {
       ),
     )
   }
+}
+
+export function warning(b: Brief, h: boolean): string {
+  const out: string[] = []
+  appendFieldDisagreementWarnings(b, h, out)
+  appendHazardConflictWarnings(b, h, out)
   if (b.repeated) {
     out.push(
       bi(h, 'Possible duplicate. Counts were not added.', 'संदेश दोहराया गया है। संख्या जोड़ी नहीं गई।'),
     )
   }
-  if (b.stale) {
-    if (b.dates.length) {
-      out.push(
-        bi(h, 'Original date supplied. Check the current status.', 'आज की स्थिति की पुष्टि करें।'),
-      )
-    } else if (b.temporalRefs.length) {
-      out.push(
-        bi(
-          h,
-          `Report may be outdated (${b.temporalRefs.join(', ')}). Check the current status.`,
-          `संदेश पुराना हो सकता है (${b.temporalRefs.join(', ')})। वर्तमान स्थिति की पुष्टि करें।`,
-        ),
-      )
-    } else {
-      out.push(bi(h, 'Check the current status.', 'वर्तमान स्थिति की पुष्टि करें।'))
-    }
-  }
-  if (
+  if (b.stale) out.push(formatStaleWarning(b, h))
+  const isolatedUncertain =
     b.uncertain &&
     (!b.gateConflict || b.gates.length <= 1) &&
     b.counts.length <= 1 &&
     b.scenes.length <= 1
-  ) {
+  if (isolatedUncertain) {
     out.push(
       bi(
         h,
@@ -304,47 +330,51 @@ export function warning(b: Brief, h: boolean): string {
   return out.join(' ')
 }
 
+function formatUrgentReason(b: Brief, h: boolean): string {
+  const reasons: string[] = []
+  if (b.trapped) {
+    reasons.push(
+      b.trappedChildren
+        ? bi(h, 'children possibly stranded', 'बच्चों के फँसे होने की सूचना')
+        : bi(h, 'people possibly stranded', 'लोगों के फँसे होने की सूचना'),
+    )
+  }
+  if (b.rising && !b.waterStatusConflict) reasons.push(bi(h, 'rising water', 'पानी बढ़ रहा है'))
+  if (b.kinds.includes('collision')) reasons.push(bi(h, 'road accident', 'सड़क दुर्घटना'))
+  if (b.kinds.includes('medical')) reasons.push(bi(h, 'medical emergency', 'चिकित्सा आपात स्थिति'))
+  if (b.injuryReported && !b.kinds.includes('medical')) {
+    reasons.push(bi(h, 'reported injury', 'घायल होने की सूचना'))
+  }
+  if (b.kinds.includes('missing')) reasons.push(bi(h, 'missing person', 'लापता व्यक्ति'))
+
+  const waterConflictNote = b.waterStatusConflict
+    ? isMediaWaterConflict(b)
+      ? bi(
+          h,
+          'Conflicting water-level reports: one source reports rising water and another reports water stopped rising. Current conditions are unconfirmed.',
+          'जल स्तर को लेकर विरोधी दावे हैं: एक स्रोत में पानी बढ़ने और दूसरे में पानी बढ़ना रुकने की सूचना है। वर्तमान स्थिति की पुष्टि नहीं हुई है।',
+        )
+      : bi(
+          h,
+          'Water was previously reported rising, and a later report says it stopped rising. Current conditions are unconfirmed.',
+          'पहले पानी बढ़ने की सूचना थी, और बाद के संदेश में पानी बढ़ना रुकने की बात कही गई है। वर्तमान स्थिति की पुष्टि नहीं हुई है।',
+        )
+    : ''
+
+  if (reasons.length) {
+    const base =
+      bi(h, 'Reported triggers: ', 'बताए गए कारण: ') + reasons.join(', ') + bi(h, '.', '।')
+    return waterConflictNote ? `${base} ${waterConflictNote}` : base
+  }
+  return (
+    waterConflictNote ||
+    bi(h, 'Reported triggers: immediate danger cue.', 'बताए गए कारण: तत्काल खतरे का संकेत।')
+  )
+}
+
 /** Explain why urgency was flagged or withheld based strictly on extracted evidence. */
 export function urgencyReason(b: Brief, h: boolean): string {
-  if (b.urgent) {
-    const reasons: string[] = []
-    if (b.trapped) {
-      reasons.push(
-        b.trappedChildren
-          ? bi(h, 'children possibly stranded', 'बच्चों के फँसे होने की सूचना')
-          : bi(h, 'people possibly stranded', 'लोगों के फँसे होने की सूचना'),
-      )
-    }
-    if (b.rising && !b.waterStatusConflict) reasons.push(bi(h, 'rising water', 'पानी बढ़ रहा है'))
-    if (b.kinds.includes('collision')) reasons.push(bi(h, 'road accident', 'सड़क दुर्घटना'))
-    if (b.kinds.includes('medical')) reasons.push(bi(h, 'medical emergency', 'चिकित्सा आपात स्थिति'))
-    if (b.injuryReported && !b.kinds.includes('medical')) {
-      reasons.push(bi(h, 'reported injury', 'घायल होने की सूचना'))
-    }
-    if (b.kinds.includes('missing')) reasons.push(bi(h, 'missing person', 'लापता व्यक्ति'))
-
-    const waterConflictNote = b.waterStatusConflict
-      ? isMediaWaterConflict(b)
-        ? bi(
-            h,
-            'Conflicting water-level reports: one source reports rising water and another reports water stopped rising. Current conditions are unconfirmed.',
-            'जल स्तर को लेकर विरोधी दावे हैं: एक स्रोत में पानी बढ़ने और दूसरे में पानी बढ़ना रुकने की सूचना है। वर्तमान स्थिति की पुष्टि नहीं हुई है।',
-          )
-        : bi(
-            h,
-            'Water was previously reported rising, and a later report says it stopped rising. Current conditions are unconfirmed.',
-            'पहले पानी बढ़ने की सूचना थी, और बाद के संदेश में पानी बढ़ना रुकने की बात कही गई है। वर्तमान स्थिति की पुष्टि नहीं हुई है।',
-          )
-      : ''
-
-    if (reasons.length) {
-      const base =
-        bi(h, 'Reported triggers: ', 'बताए गए कारण: ') + reasons.join(', ') + bi(h, '.', '।')
-      return waterConflictNote ? `${base} ${waterConflictNote}` : base
-    }
-    if (waterConflictNote) return waterConflictNote
-    return bi(h, 'Reported triggers: immediate danger cue.', 'बताए गए कारण: तत्काल खतरे का संकेत।')
-  }
+  if (b.urgent) return formatUrgentReason(b, h)
   if (b.stale) {
     return bi(
       h,
@@ -380,13 +410,7 @@ export function urgencyReason(b: Brief, h: boolean): string {
   )
 }
 
-/** List prioritized missing or unconfirmed items to clarify before sharing. */
-export function missingDetails(b: Brief, h: boolean): string[] {
-  const missing: string[] = []
-  if (b.scenes.length > 1) missing.push(bi(h, 'confirmed incident city', 'घटना का सही शहर'))
-  else if (!b.scene) missing.push(bi(h, 'incident city or district', 'घटना का शहर या ज़िला'))
-  if (b.gates.length > 1 && b.gateConflict) missing.push(bi(h, 'confirmed gate', 'सही गेट'))
-  if (b.stale) missing.push(bi(h, 'current live status', 'वर्तमान स्थिति'))
+function appendMissingPlaceAndCount(b: Brief, h: boolean, missing: string[]) {
   if (b.places.includes('School')) {
     missing.push(bi(h, 'school name or nearby landmark', 'स्कूल का नाम या पास की पहचान'))
   } else if (b.kind === 'relief' && !b.places.includes('Camp')) {
@@ -399,6 +423,16 @@ export function missingDetails(b: Brief, h: boolean): string[] {
   } else if (!b.counts.length && b.kind !== 'offer' && b.kind !== 'relief') {
     missing.push(bi(h, 'number of people affected', 'प्रभावित लोगों की संख्या'))
   }
+}
+
+/** List prioritized missing or unconfirmed items to clarify before sharing. */
+export function missingDetails(b: Brief, h: boolean): string[] {
+  const missing: string[] = []
+  if (b.scenes.length > 1) missing.push(bi(h, 'confirmed incident city', 'घटना का सही शहर'))
+  else if (!b.scene) missing.push(bi(h, 'incident city or district', 'घटना का शहर या ज़िला'))
+  if (b.gates.length > 1 && b.gateConflict) missing.push(bi(h, 'confirmed gate', 'सही गेट'))
+  if (b.stale) missing.push(bi(h, 'current live status', 'वर्तमान स्थिति'))
+  appendMissingPlaceAndCount(b, h, missing)
   if (!b.dates.length && !b.stale) missing.push(bi(h, 'report time', 'घटना या संदेश का समय'))
   return missing
 }
@@ -408,31 +442,7 @@ export function followUpQuestion(b: Brief, h: boolean): string {
   return followUpQuestions(b, h)[0]
 }
 
-/** Generate a prioritized list of context-specific follow-up questions. */
-export function followUpQuestions(b: Brief, h: boolean): string[] {
-  const questions: string[] = []
-  if (b.scenes.length > 1) {
-    const pair = b.scenes.join(bi(h, ' or ', ' या '))
-    questions.push(
-      bi(h, `Which city is the incident actually in (${pair})?`, `घटना किस शहर में हुई (${pair})?`),
-    )
-  } else if (!b.scene) {
-    questions.push(bi(h, 'Which city or district is the incident in?', 'घटना किस शहर या ज़िले में हुई?'))
-  }
-
-  if (b.gates.length > 1 && b.gateConflict) {
-    const pair = b.gates.map((g) => bi(h, 'Gate ', 'गेट ') + g).join(bi(h, ' or ', ' या '))
-    questions.push(bi(h, `Which gate is correct (${pair})?`, `सही गेट कौन सा है (${pair})?`))
-  }
-  if (b.stale) {
-    questions.push(
-      bi(
-        h,
-        'Is this still happening right now? Add current status.',
-        'क्या यह स्थिति अभी भी बनी हुई है? ताज़ा स्थिति जोड़ें।',
-      ),
-    )
-  }
+function appendPlaceFollowUp(b: Brief, h: boolean, questions: string[]) {
   if (b.places.includes('School')) {
     questions.push(
       bi(
@@ -460,6 +470,34 @@ export function followUpQuestions(b: Brief, h: boolean): string[] {
   } else if (!b.places.length) {
     questions.push(bi(h, 'What is the nearby road or landmark?', 'पास की सड़क या प्रमुख पहचान क्या है?'))
   }
+}
+
+/** Generate a prioritized list of context-specific follow-up questions. */
+export function followUpQuestions(b: Brief, h: boolean): string[] {
+  const questions: string[] = []
+  if (b.scenes.length > 1) {
+    const pair = b.scenes.join(bi(h, ' or ', ' या '))
+    questions.push(
+      bi(h, `Which city is the incident actually in (${pair})?`, `घटना किस शहर में हुई (${pair})?`),
+    )
+  } else if (!b.scene) {
+    questions.push(bi(h, 'Which city or district is the incident in?', 'घटना किस शहर या ज़िले में हुई?'))
+  }
+
+  if (b.gates.length > 1 && b.gateConflict) {
+    const pair = b.gates.map((g) => bi(h, 'Gate ', 'गेट ') + g).join(bi(h, ' or ', ' या '))
+    questions.push(bi(h, `Which gate is correct (${pair})?`, `सही गेट कौन सा है (${pair})?`))
+  }
+  if (b.stale) {
+    questions.push(
+      bi(
+        h,
+        'Is this still happening right now? Add current status.',
+        'क्या यह स्थिति अभी भी बनी हुई है? ताज़ा स्थिति जोड़ें।',
+      ),
+    )
+  }
+  appendPlaceFollowUp(b, h, questions)
 
   if (b.counts.length > 1) {
     const pair = b.counts.join(bi(h, ' or ', ' या '))

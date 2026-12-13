@@ -1,4 +1,12 @@
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import {
+  memo,
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 import { Check, Copy, FileText, Phone, Printer, ShieldCheck, TriangleAlert, X } from 'lucide-react'
 import { Directory } from './Directory.tsx'
 import { draft, type Brief, type Role } from './report.ts'
@@ -7,7 +15,7 @@ import { writeClipboard } from './session.ts'
 export { Directory }
 export type Panel = 'guide' | 'directory' | 'review' | 'consent' | 'new' | 'cases'
 
-export function Dialog({
+export const Dialog = memo(function Dialog({
   title,
   close,
   children,
@@ -49,9 +57,9 @@ export function Dialog({
       </div>
     </dialog>
   )
-}
+})
 
-export function Guide({ h, ready }: { h: boolean; ready: boolean }) {
+export const Guide = memo(function Guide({ h, ready }: { h: boolean; ready: boolean }) {
   return (
     <div className="guide">
       <p>
@@ -89,7 +97,7 @@ export function Guide({ h, ready }: { h: boolean; ready: boolean }) {
       </div>
     </div>
   )
-}
+})
 
 function copyStatusLabel(status: string, h: boolean): string {
   if (status === 'manual') {
@@ -103,61 +111,32 @@ function copyStatusLabel(status: string, h: boolean): string {
   return h ? 'यह केवल ड्राफ्ट है।' : 'Draft only. Nothing is sent automatically.'
 }
 
-export function Review({ b, h, role, site }: { b: Brief; h: boolean; role: Role; site: string }) {
-  const [privateMode, setPrivate] = useState(false)
-  const [edit, editDraft] = useState<string | null>(null)
-  const [status, setStatus] = useState('')
-  const preview = useRef<HTMLParagraphElement>(null)
-  const draftField = useRef<HTMLTextAreaElement>(null)
+function selectPreviewElement(el: HTMLParagraphElement | null) {
+  const selection = window.getSelection()
+  if (!el || !selection) return
+  const r = document.createRange()
+  r.selectNodeContents(el)
+  selection.removeAllRanges()
+  selection.addRange(r)
+}
 
-  const generatedDraft = useMemo(
-    () => (privateMode && edit !== null ? '' : draft(b, h, privateMode, role, site, '')),
-    [b, h, privateMode, role, site, edit],
-  )
-  const value = privateMode && edit !== null ? edit : generatedDraft
-
-  async function copy() {
-    if ((await writeClipboard(value)) === 'copied') {
-      setStatus('copied')
-      return
-    }
-    if (privateMode) {
-      draftField.current?.select()
-      setStatus('manual')
-      return
-    }
-    const selection = window.getSelection()
-    if (preview.current && selection) {
-      const r = document.createRange()
-      r.selectNodeContents(preview.current)
-      selection.removeAllRanges()
-      selection.addRange(r)
-    }
-    setStatus('manual')
-  }
-
+const ReviewModeToggle = memo(function ReviewModeToggle({
+  h,
+  privateMode,
+  onSwitch,
+}: {
+  h: boolean
+  privateMode: boolean
+  onSwitch: (nextPrivate: boolean) => void
+}) {
   return (
     <>
       <div className="switch row" role="group" aria-label={h ? 'रिपोर्ट का प्रकार' : 'Report type'}>
-        <button
-          type="button"
-          aria-pressed={!privateMode}
-          onClick={() => {
-            setPrivate(false)
-            setStatus('')
-          }}
-        >
+        <button type="button" aria-pressed={!privateMode} onClick={() => onSwitch(false)}>
           <ShieldCheck />
           {h ? 'साझा प्रति' : 'Shareable'}
         </button>
-        <button
-          type="button"
-          aria-pressed={privateMode}
-          onClick={() => {
-            setPrivate(true)
-            setStatus('')
-          }}
-        >
+        <button type="button" aria-pressed={privateMode} onClick={() => onSwitch(true)}>
           <Phone />
           {h ? 'निजी कॉल' : 'Private call'}
         </button>
@@ -171,6 +150,85 @@ export function Review({ b, h, role, site }: { b: Brief; h: boolean; role: Role;
             ? 'मूल संदेश, सटीक पता, फ़ाइलें और निजी नोट शामिल नहीं हैं।'
             : 'Omits raw messages, exact landmarks, attachments and private notes.'}
       </p>
+    </>
+  )
+})
+
+const ReviewActionButtons = memo(function ReviewActionButtons({
+  h,
+  copied,
+  disabled,
+  status,
+  onCopy,
+  onPrint,
+}: {
+  h: boolean
+  copied: boolean
+  disabled: boolean
+  status: string
+  onCopy: () => void
+  onPrint: () => void
+}) {
+  return (
+    <>
+      <div className="row review-actions">
+        <button type="button" className="primary" disabled={disabled} onClick={onCopy}>
+          {copied ? <Check /> : <Copy />}
+          {copied ? (h ? 'कॉपी हो गई' : 'Copied') : h ? 'कॉपी करें' : 'Copy text'}
+        </button>
+        <button type="button" className="outline" disabled={disabled} onClick={onPrint}>
+          <Printer />
+          {h ? 'प्रिंट / PDF' : 'Print / PDF'}
+        </button>
+      </div>
+      <small role="status">{copyStatusLabel(status, h)}</small>
+    </>
+  )
+})
+
+export const Review = memo(function Review({
+  b,
+  h,
+  role,
+  site,
+}: {
+  b: Brief
+  h: boolean
+  role: Role
+  site: string
+}) {
+  const [privateMode, setPrivate] = useState(false)
+  const [edit, editDraft] = useState<string | null>(null)
+  const [status, setStatus] = useState('')
+  const preview = useRef<HTMLParagraphElement>(null)
+  const draftField = useRef<HTMLTextAreaElement>(null)
+
+  const generatedDraft = useMemo(
+    () => (privateMode && edit !== null ? '' : draft(b, h, privateMode, role, site, '')),
+    [b, h, privateMode, role, site, edit],
+  )
+  const value = privateMode && edit !== null ? edit : generatedDraft
+
+  const switchMode = useCallback((nextPrivate: boolean) => {
+    setPrivate(nextPrivate)
+    setStatus('')
+  }, [])
+
+  const copy = useCallback(async () => {
+    if ((await writeClipboard(value)) === 'copied') {
+      setStatus('copied')
+      return
+    }
+    if (privateMode) draftField.current?.select()
+    else selectPreviewElement(preview.current)
+    setStatus('manual')
+  }, [value, privateMode])
+
+  const printDraft = useCallback(() => window.print(), [])
+
+  return (
+    <>
+      <ReviewModeToggle h={h} privateMode={privateMode} onSwitch={switchMode} />
       {privateMode && (
         <label className="extra">
           {h ? 'निजी ड्राफ्ट संपादित करें' : 'Edit private call draft'}
@@ -192,27 +250,27 @@ export function Review({ b, h, role, site }: { b: Brief; h: boolean; role: Role;
       <p className={'paper' + (privateMode ? ' private-print' : '')} ref={preview}>
         {value}
       </p>
-      <div className="row review-actions">
-        <button type="button" className="primary" disabled={!value.trim()} onClick={copy}>
-          {status === 'copied' ? <Check /> : <Copy />}
-          {status === 'copied' ? (h ? 'कॉपी हो गई' : 'Copied') : h ? 'कॉपी करें' : 'Copy text'}
-        </button>
-        <button
-          type="button"
-          className="outline"
-          disabled={!value.trim()}
-          onClick={() => window.print()}
-        >
-          <Printer />
-          {h ? 'प्रिंट / PDF' : 'Print / PDF'}
-        </button>
-      </div>
-      <small role="status">{copyStatusLabel(status, h)}</small>
+      <ReviewActionButtons
+        h={h}
+        copied={status === 'copied'}
+        disabled={!value.trim()}
+        status={status}
+        onCopy={copy}
+        onPrint={printDraft}
+      />
     </>
   )
-}
+})
 
-export function Consent({ h, send, close }: { h: boolean; send: () => void; close: () => void }) {
+export const Consent = memo(function Consent({
+  h,
+  send,
+  close,
+}: {
+  h: boolean
+  send: () => void
+  close: () => void
+}) {
   return (
     <div className="guide">
       <p>
@@ -244,7 +302,62 @@ export function Consent({ h, send, close }: { h: boolean; send: () => void; clos
       </div>
     </div>
   )
-}
+})
+
+const CasesPanel = memo(function CasesPanel({
+  h,
+  samples,
+  load,
+}: {
+  h: boolean
+  samples: Array<{ name: [string, string] }>
+  load: (i: number) => void
+}) {
+  return (
+    <>
+      <p>
+        {h
+          ? 'उदाहरण खोलने से वर्तमान विवरण बदलेंगे।'
+          : 'Choose a fictional example to replace the current draft.'}
+      </p>
+      <div className="examples">
+        {samples.map((s, i) => (
+          <button type="button" className="outline" key={i} onClick={() => load(i)}>
+            {s.name[+h]}
+          </button>
+        ))}
+      </div>
+    </>
+  )
+})
+
+const ConfirmNewPanel = memo(function ConfirmNewPanel({
+  h,
+  close,
+  load,
+}: {
+  h: boolean
+  close: () => void
+  load: (i: number) => void
+}) {
+  return (
+    <>
+      <p>
+        {h
+          ? 'सभी संदेश, फ़ाइलें और ड्राफ्ट इस पेज से हटा दिए जाएँगे।'
+          : 'This clears the messages, attachments and draft from this page.'}
+      </p>
+      <div className="row review-actions">
+        <button type="button" className="outline" onClick={close}>
+          {h ? 'रद्द करें' : 'Cancel'}
+        </button>
+        <button type="button" className="primary" onClick={() => load(-1)}>
+          {h ? 'साफ़ करें' : 'Clear and start'}
+        </button>
+      </div>
+    </>
+  )
+})
 
 type ModalHostProps = {
   panel: Panel
@@ -261,7 +374,7 @@ type ModalHostProps = {
   load: (i: number) => void
 }
 
-export default function ModalHost({
+const ModalHost = memo(function ModalHost({
   panel,
   title,
   h,
@@ -291,39 +404,10 @@ export default function ModalHost({
       )}
       {panel === 'review' && brief && <Review h={h} role={role} site={site} b={brief} />}
       {panel === 'consent' && <Consent send={run} close={cancelConsent} h={h} />}
-      {panel === 'cases' && (
-        <>
-          <p>
-            {h
-              ? 'उदाहरण खोलने से वर्तमान विवरण बदलेंगे।'
-              : 'Choose a fictional example to replace the current draft.'}
-          </p>
-          <div className="examples">
-            {samples.map((s, i) => (
-              <button type="button" className="outline" key={i} onClick={() => load(i)}>
-                {s.name[+h]}
-              </button>
-            ))}
-          </div>
-        </>
-      )}
-      {panel === 'new' && (
-        <>
-          <p>
-            {h
-              ? 'सभी संदेश, फ़ाइलें और ड्राफ्ट इस पेज से हटा दिए जाएँगे।'
-              : 'This clears the messages, attachments and draft from this page.'}
-          </p>
-          <div className="row review-actions">
-            <button type="button" className="outline" onClick={close}>
-              {h ? 'रद्द करें' : 'Cancel'}
-            </button>
-            <button type="button" className="primary" onClick={() => load(-1)}>
-              {h ? 'साफ़ करें' : 'Clear and start'}
-            </button>
-          </div>
-        </>
-      )}
+      {panel === 'cases' && <CasesPanel h={h} samples={samples} load={load} />}
+      {panel === 'new' && <ConfirmNewPanel h={h} close={close} load={load} />}
     </Dialog>
   )
-}
+})
+
+export default ModalHost

@@ -18,27 +18,7 @@ const safeString = (v: unknown) =>
 
 const unique = (a: string[]) => [...new Set(a.filter(Boolean))]
 
-function validateFactEntry(item: unknown, ids: number[], seen: Set<number>): Fact {
-  if (!item || typeof item !== 'object') throw Error('Unknown source or category')
-  const record = item as Record<string, unknown>
-  const id = record.id
-  const kind = record.kind
-  if (
-    typeof id !== 'number' ||
-    !ids.includes(id) ||
-    seen.has(id) ||
-    typeof kind !== 'string' ||
-    !(types as readonly string[]).includes(kind)
-  ) {
-    throw Error('Unknown source or category')
-  }
-  seen.add(id)
-  const f = empty(id)
-  f.kind = kind as Fact['kind']
-  for (const k of flags) {
-    if (typeof record[k] !== 'boolean') throw Error('Invalid flag')
-    f[k] = record[k]
-  }
+function assignValidatedTextsAndLists(record: Record<string, unknown>, f: Fact) {
   for (const k of texts) {
     const v = record[k]
     if (!safeString(v)) throw Error('Invalid evidence')
@@ -62,6 +42,29 @@ function validateFactEntry(item: unknown, ids: number[], seen: Set<number>): Fac
     }
     f[k] = cleaned
   }
+}
+
+function validateFactEntry(item: unknown, ids: number[], seen: Set<number>): Fact {
+  if (!item || typeof item !== 'object') throw Error('Unknown source or category')
+  const record = item as Record<string, unknown>
+  const { id, kind } = record
+  if (
+    typeof id !== 'number' ||
+    !ids.includes(id) ||
+    seen.has(id) ||
+    typeof kind !== 'string' ||
+    !(types as readonly string[]).includes(kind)
+  ) {
+    throw Error('Unknown source or category')
+  }
+  seen.add(id)
+  const f = empty(id)
+  f.kind = kind as Fact['kind']
+  for (const k of flags) {
+    if (typeof record[k] !== 'boolean') throw Error('Invalid flag')
+    f[k] = record[k]
+  }
+  assignValidatedTextsAndLists(record, f)
   if (Object.keys(record).some((k) => !Object.hasOwn(f, k))) throw Error('Unexpected key')
   return f
 }
@@ -146,33 +149,28 @@ function createMediaSourceMeta(fact: Fact): SourceMeta {
   }
 }
 
-function assembleTextSourceMeta(fact: Fact, text: string): SourceMeta {
-  const { fact: local, meta } = analyzeMessage(text, fact.id)
+function fillMissingModelFields(fact: Fact, local: Fact, meta: SourceMeta) {
   fact.urgent ||= local.urgent
-  // Never promote a sender-only city to an incident site.
+  fact.stale ||= local.stale
   const isSenderOnlyCity = (c: string) => meta.senders.includes(c) && !meta.scenes.includes(c)
   if (isSenderOnlyCity(fact.scene)) fact.scene = ''
   fact.scenes = fact.scenes.filter((c) => !isSenderOnlyCity(c))
 
-  if (!fact.sender && local.sender) fact.sender = local.sender
-  if (!fact.gate && local.gate) fact.gate = local.gate
-  if (!fact.count && local.count) fact.count = local.count
-  if (!fact.date && local.date) fact.date = local.date
-  if (!fact.detail && local.detail) fact.detail = local.detail
-
+  for (const k of ['sender', 'gate', 'count', 'date', 'detail'] as const) {
+    if (!fact[k] && local[k]) fact[k] = local[k]
+  }
   fact.gates = mergeCandidates(fact.gates, fact.gate, local.gates)
   fact.counts = mergeCandidates(fact.counts, fact.count, local.counts)
   fact.scenes = mergeCandidates(fact.scenes, fact.scene, local.scenes).filter(
     (c) => !isSenderOnlyCity(c),
   )
   fact.dates = mergeCandidates(fact.dates, fact.date, local.dates)
-
   if (fact.scenes.length > 1) fact.scene = ''
+
   if (meta.originalGate && meta.alternativeGate) {
     fact.correction = true
     fact.gates = unique([meta.originalGate, meta.alternativeGate, ...fact.gates])
   }
-
   const gatesResolvedByInjuryClaims =
     !meta.gateAlternative &&
     fact.gates.length > 1 &&
@@ -182,41 +180,30 @@ function assembleTextSourceMeta(fact: Fact, text: string): SourceMeta {
     (fact.gates.length > 1 && !gatesResolvedByInjuryClaims) ||
     fact.counts.length > 1 ||
     fact.scenes.length > 1
-  fact.stale ||= local.stale
+}
+
+function assembleTextSourceMeta(fact: Fact, text: string): SourceMeta {
+  const { fact: local, meta } = analyzeMessage(text, fact.id)
+  fillMissingModelFields(fact, local, meta)
+  const trappedCounts =
+    meta.trappedCounts.length > 0
+      ? meta.trappedCounts
+      : fact.trapped
+        ? fact.counts.filter((c) => !meta.safeCounts.includes(c))
+        : []
 
   return {
-    id: fact.id,
-    isMedia: false,
+    ...meta,
     scenes: fact.scenes,
     senders: fact.sender ? [fact.sender] : meta.senders,
     gates: fact.gates,
-    originalGate: meta.originalGate,
-    alternativeGate: meta.alternativeGate,
-    retractedGates: meta.retractedGates,
-    gateAlternative: meta.gateAlternative,
     counts: fact.counts,
-    trappedCounts:
-      meta.trappedCounts.length > 0
-        ? meta.trappedCounts
-        : fact.trapped
-          ? fact.counts.filter((c) => !meta.safeCounts.includes(c))
-          : [],
-    safeCounts: meta.safeCounts,
-    safeChildren: meta.safeChildren,
+    trappedCounts,
     trappedChildren: meta.trappedChildren || (fact.trapped && fact.children && !meta.safeChildren),
     injuryReported: meta.injuryReported || fact.kind === 'medical',
-    injuryClaims: meta.injuryClaims,
-    waterStoppedRising: meta.waterStoppedRising,
-    roadCleared: meta.roadCleared,
-    trappedResolved: meta.trappedResolved,
     isHistoricalOnly: meta.isHistoricalOnly && !fact.urgent,
-    hasTextUpdateCue: meta.hasTextUpdateCue,
     places: fact.detail ? [fact.detail] : meta.places,
-    temporalRefs: meta.temporalRefs,
     negatedRising: !fact.statusChanged && meta.negatedRising,
-    negatedTrapped: meta.negatedTrapped,
-    negatedBlocked: meta.negatedBlocked,
-    negatedFlood: meta.negatedFlood,
   }
 }
 

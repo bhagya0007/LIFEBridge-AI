@@ -16,6 +16,21 @@ export const Mark = memo(function Mark() {
     </svg>
   )
 })
+const SHRUB_NODES = [0, 1, 2, 3, 4].map((i) => (
+  <path key={i} d={`M${77 + i * 6} 96v-5h3v5zM${302 + i * 8} 89h4v8h-4z`} />
+))
+
+const WINDOW_NODES = [5, 20, 35, 125, 140, 155].map((i) => (
+  <g key={i}>
+    <use href="#win" x={i} y="97" />
+    <use href="#win" x={i} y="120" />
+  </g>
+))
+
+const PILLAR_NODES = [50, 66, 96, 112].map((i) => (
+  <rect key={i} x={i} y="98" width="7" height="44" fill="#ffefd9" />
+))
+
 // Decorative scene only. It does not represent the supplied photo or a real location.
 export const Scene = memo(function Scene({ kind, school }: { kind: Kind; school: boolean }) {
   const wet = kind === 'flood'
@@ -57,9 +72,7 @@ export const Scene = memo(function Scene({ kind, school }: { kind: Kind; school:
         d="M0 123h45V95h25V81h22v21h11V69h10v7h13v28h20V90h19v23h110V87h32V71h27V57h21v88H0Z"
       />
       <g fill="#72ada7" opacity=".7">
-        {[0, 1, 2, 3, 4].map((i) => (
-          <path key={i} d={`M${77 + i * 6} 96v-5h3v5zM${302 + i * 8} 89h4v8h-4z`} />
-        ))}
+        {SHRUB_NODES}
       </g>
       <path fill="#7cb7ad" d="M0 137Q42 112 80 122T136 106L301 119Q341 96 355 107v43H0Z" />
       <g stroke="#48827c" strokeWidth="1.4" fill="none" strokeLinecap="round">
@@ -72,12 +85,7 @@ export const Scene = memo(function Scene({ kind, school }: { kind: Kind; school:
         <rect x="0" y="86" width="169" height="7" fill="#dbc6a7" />
         <path d="M-7 87 4 71h158l14 16Z" fill="#487c80" />
         <path d="M-7 87h183" stroke="#214f58" strokeWidth="3" />
-        {[5, 20, 35, 125, 140, 155].map((i) => (
-          <g key={i}>
-            <use href="#win" x={i} y="97" />
-            <use href="#win" x={i} y="120" />
-          </g>
-        ))}
+        {WINDOW_NODES}
         <rect x="49" y="76" width="71" height="71" fill="#e9cfab" />
         <path d="M84 55V20" stroke="#43615c" strokeWidth="2" />
         <path d="M85 21q12-6 25 0l-4 6 4 5q-12-6-25 0" fill="#ec785c" />
@@ -106,9 +114,7 @@ export const Scene = memo(function Scene({ kind, school }: { kind: Kind; school:
         </text>
         <path d="M54 99h61v43H54Z" fill="#7d998c" />
         <path d="M73 143v-25a11 11 0 0 1 22 0v25" fill="#285961" />
-        {[50, 66, 96, 112].map((i) => (
-          <rect key={i} x={i} y="98" width="7" height="44" fill="#ffefd9" />
-        ))}
+        {PILLAR_NODES}
       </g>
       <path
         d="M29 144q14-18 46-20 3-20 26-8 10-18 21-4 18-3 23 23 11-5 36 11m91 2q17-33 27-27 17-26 27-3 13-17 29-12v46"

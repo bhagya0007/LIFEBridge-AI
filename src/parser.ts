@@ -210,6 +210,19 @@ function pushInjuryClaim(list: InjuryClaim[], claim: InjuryClaim) {
   }
 }
 
+function resolveSentenceOrFallbackGate(
+  clauseGates: ReturnType<typeof scanClauseGates>,
+  sentence: string,
+  sentenceGates: string[],
+  sentenceHasGateAlternative: boolean,
+  singleMessageGate: string,
+): string {
+  if (clauseGates.gates.length === 1) return clauseGates.gates[0]
+  if (sentenceHasGateAlternative || uncertaintyPattern.test(sentence)) return ''
+  if (sentenceGates.length === 1) return sentenceGates[0]
+  return sentenceGates.length === 0 ? singleMessageGate : ''
+}
+
 function resolveClauseInjuryScope(
   clause: string,
   sentence: string,
@@ -224,13 +237,14 @@ function resolveClauseInjuryScope(
   if (clauseGates.hasPair || clauseGates.originals.length > 0 || clauseGates.gates.length > 1) {
     return { scopeType: 'global', scopeValue: '' }
   }
-  if (clauseGates.gates.length === 1) return { scopeType: 'gate', scopeValue: clauseGates.gates[0] }
-  if (!sentenceHasGateAlternative && !uncertaintyPattern.test(sentence)) {
-    if (sentenceGates.length === 1) return { scopeType: 'gate', scopeValue: sentenceGates[0] }
-    if (sentenceGates.length === 0 && singleMessageGate) {
-      return { scopeType: 'gate', scopeValue: singleMessageGate }
-    }
-  }
+  const resolvedGate = resolveSentenceOrFallbackGate(
+    clauseGates,
+    sentence,
+    sentenceGates,
+    sentenceHasGateAlternative,
+    singleMessageGate,
+  )
+  if (resolvedGate) return { scopeType: 'gate', scopeValue: resolvedGate }
   const clausePlaces = extractPlaces(clause)
   if (clausePlaces.length === 1) return { scopeType: 'place', scopeValue: clausePlaces[0] }
   if (clausePlaces.length === 0 && sentencePlaces.length === 1) {
@@ -244,21 +258,25 @@ function resolveClauseInjuryScope(
   return { scopeType: 'global', scopeValue: '' }
 }
 
+function hasIncidentHazardCue(clause: string): boolean {
+  return (
+    risingPhrasePattern.test(clause) ||
+    floodContextPattern.test(clause) ||
+    Boolean(matchTrappedPeople(clause)) ||
+    roadBlockedPattern.test(clause) ||
+    collisionPattern.test(clause) ||
+    missingPattern.test(clause) ||
+    medicalPattern.test(clause) ||
+    injuryReportedPattern.test(clause)
+  )
+}
+
 function isSentenceLive(clauses: string[], sentenceIsReceiptOnly: boolean): boolean {
   if (sentenceIsReceiptOnly) return false
   for (const c of clauses) {
     const cLoc = extractLocations([c])
     const isSenderOnly =
-      cLoc.senders.length > 0 &&
-      cLoc.scenes.length === 0 &&
-      !risingPhrasePattern.test(c) &&
-      !floodContextPattern.test(c) &&
-      !matchTrappedPeople(c) &&
-      !roadBlockedPattern.test(c) &&
-      !collisionPattern.test(c) &&
-      !missingPattern.test(c) &&
-      !medicalPattern.test(c) &&
-      !injuryReportedPattern.test(c)
+      cLoc.senders.length > 0 && cLoc.scenes.length === 0 && !hasIncidentHazardCue(c)
     if (isSenderOnly) continue
     if (
       !historicalClausePattern.test(c) &&
@@ -321,12 +339,7 @@ function processClauseNeedsAndOffers(clause: string, state: MutableScan) {
   }
 }
 
-function processClauseHazards(
-  clause: string,
-  allowActive: boolean,
-  hasNoInjuryHere: boolean,
-  state: MutableScan,
-): { trappedHere: boolean; medicalHere: boolean } {
+function applyWaterAndFloodHazards(clause: string, allowActive: boolean, state: MutableScan) {
   const risingMatch =
     clause.match(risingPhrasePattern) ||
     (floodContextPattern.test(clause) ? clause.match(/\brising\b/i) : null)
@@ -358,7 +371,13 @@ function processClauseHazards(
   } else if (floodOutcome === 'positive') {
     state.floodPositive = true
   }
+}
 
+function applyTrappedAndRoadHazards(
+  clause: string,
+  allowActive: boolean,
+  state: MutableScan,
+): boolean {
   let trappedHere = false
   const trappedOutcome = matchCondition(clause, matchTrappedPeople(clause))
   if (trappedOutcome === 'ceased') {
@@ -381,6 +400,17 @@ function processClauseHazards(
   } else if (blockedOutcome === 'positive') {
     state.blocked = true
   }
+  return trappedHere
+}
+
+function processClauseHazards(
+  clause: string,
+  allowActive: boolean,
+  hasNoInjuryHere: boolean,
+  state: MutableScan,
+): { trappedHere: boolean; medicalHere: boolean } {
+  applyWaterAndFloodHazards(clause, allowActive, state)
+  const trappedHere = applyTrappedAndRoadHazards(clause, allowActive, state)
 
   if (matchCondition(clause, clause.match(collisionPattern)) === 'positive') {
     state.collisionPositive = true
@@ -569,44 +599,17 @@ function scanClaims(normalized: string, isStale: boolean, singleMessageGate: str
   }
 }
 
-/** Parse one text source into structured Fact and predicate-scoped SourceMeta. */
-export function analyzeMessage(text: string, id: number): ParsedMessage {
-  const normalized = normalizeInput(text)
-  const clauses = splitClauses(normalized)
-  const temporal = extractTemporal(normalized)
-  const locations = extractLocations(clauses)
-  const gateInfo = extractGates(clauses)
-  const places = extractPlaces(normalized)
-  const hasMessageUncertainty = uncertaintyPattern.test(normalized)
-  const singleMessageGate =
-    gateInfo.gates.length === 1 &&
-    !gateInfo.gateAlternative &&
-    !hasMessageUncertainty &&
-    !secondSourceCuePattern.test(normalized)
-      ? gateInfo.gates[0]
-      : ''
-  const claims = scanClaims(normalized, temporal.stale, singleMessageGate)
-
-  const gatesResolvedByDistinctInjuryClaims =
-    !gateInfo.gateAlternative &&
-    !hasMessageUncertainty &&
-    areInjuryClaimsCoveringGates(claims.injuryClaims, gateInfo.gates)
-
-  const uncertain =
-    hasMessageUncertainty ||
-    gateInfo.gateAlternative ||
-    (gateInfo.gates.length > 1 && !gatesResolvedByDistinctInjuryClaims) ||
-    claims.counts.length > 1 ||
-    locations.scenes.length > 1
-
-  const urgent =
-    (!temporal.stale || claims.hasTextUpdateCue) &&
-    (claims.trapped ||
-      claims.rising ||
-      ['collision', 'medical', 'missing'].includes(claims.kind) ||
-      claims.immediateDanger)
-
-  const fact: Fact = {
+function buildMessageFact(
+  id: number,
+  claims: ClaimScan,
+  locations: ReturnType<typeof extractLocations>,
+  gateInfo: ReturnType<typeof extractGates>,
+  temporal: ReturnType<typeof extractTemporal>,
+  places: string[],
+  urgent: boolean,
+  uncertain: boolean,
+): Fact {
+  return {
     id,
     kind: claims.kind,
     scene: locations.scenes.length === 1 ? locations.scenes[0] : '',
@@ -631,8 +634,18 @@ export function analyzeMessage(text: string, id: number): ParsedMessage {
     stale: temporal.stale,
     statusChanged: claims.statusChanged,
   }
+}
 
-  const meta: SourceMeta = {
+function buildMessageMeta(
+  id: number,
+  claims: ClaimScan,
+  locations: ReturnType<typeof extractLocations>,
+  gateInfo: ReturnType<typeof extractGates>,
+  temporal: ReturnType<typeof extractTemporal>,
+  places: string[],
+  urgent: boolean,
+): SourceMeta {
+  return {
     id,
     isMedia: false,
     scenes: locations.scenes,
@@ -661,6 +674,62 @@ export function analyzeMessage(text: string, id: number): ParsedMessage {
     negatedBlocked: claims.negatedBlocked,
     negatedFlood: claims.negatedFlood,
   }
+}
 
-  return { fact, meta }
+function computeMessageUncertaintyAndUrgency(
+  claims: ClaimScan,
+  locations: ReturnType<typeof extractLocations>,
+  gateInfo: ReturnType<typeof extractGates>,
+  stale: boolean,
+  hasMessageUncertainty: boolean,
+) {
+  const gatesResolved =
+    !gateInfo.gateAlternative &&
+    !hasMessageUncertainty &&
+    areInjuryClaimsCoveringGates(claims.injuryClaims, gateInfo.gates)
+  const uncertain =
+    hasMessageUncertainty ||
+    gateInfo.gateAlternative ||
+    (gateInfo.gates.length > 1 && !gatesResolved) ||
+    claims.counts.length > 1 ||
+    locations.scenes.length > 1
+  const hasEmergencyKind =
+    claims.kind === 'collision' || claims.kind === 'medical' || claims.kind === 'missing'
+  const urgent =
+    (!stale || claims.hasTextUpdateCue) &&
+    (claims.trapped || claims.rising || hasEmergencyKind || claims.immediateDanger)
+  return { uncertain, urgent }
+}
+
+/** Parse one text source into structured Fact and predicate-scoped SourceMeta. */
+export function analyzeMessage(text: string, id: number): ParsedMessage {
+  const normalized = normalizeInput(text)
+  const clauses = splitClauses(normalized)
+  const temporal = extractTemporal(normalized)
+  const locations = extractLocations(clauses)
+  const gateInfo = extractGates(clauses)
+  const places = extractPlaces(normalized)
+  const hasMessageUncertainty = uncertaintyPattern.test(normalized)
+  const isUnambiguousSingleGate =
+    gateInfo.gates.length === 1 &&
+    !gateInfo.gateAlternative &&
+    !hasMessageUncertainty &&
+    !secondSourceCuePattern.test(normalized)
+  const claims = scanClaims(
+    normalized,
+    temporal.stale,
+    isUnambiguousSingleGate ? gateInfo.gates[0] : '',
+  )
+  const { uncertain, urgent } = computeMessageUncertaintyAndUrgency(
+    claims,
+    locations,
+    gateInfo,
+    temporal.stale,
+    hasMessageUncertainty,
+  )
+
+  return {
+    fact: buildMessageFact(id, claims, locations, gateInfo, temporal, places, urgent, uncertain),
+    meta: buildMessageMeta(id, claims, locations, gateInfo, temporal, places, urgent),
+  }
 }

@@ -26,11 +26,11 @@ For a configured Gemini demo, repeat with a staged image of an empty flooded str
 
 [`package.json`](package.json) targets Node.js `>=24.12.0 <25` (verified on Node.js `v24.24.0` and npm `11.21.3`). From the folder containing `package.json`, run:
 
-~~~sh
+```sh
 npm ci
 npm run check
 npm run dev
-~~~
+```
 
 Open the local URL printed by Vite (no sign-in required):
 
@@ -41,18 +41,18 @@ Open the local URL printed by Vite (no sign-in required):
 
 Other build and audit commands:
 
-~~~sh
+```sh
 npm run portable         # Build standalone portable/index.html without Firebase/Gemini
 npm audit --omit=dev     # Audit production runtime dependencies
-~~~
+```
 
 ## How the three modes differ
 
-| Mode | Behaviour and boundaries |
-|---|---|
-| **Local rules** | Always runs in browser using deterministic English, Hindi, and Hinglish clause rules (`src/parser.ts` and `src/report.ts`). Attachments stay local preview-only (`Local draft`). Works offline and without any Firebase keys. |
+| Mode               | Behaviour and boundaries                                                                                                                                                                                                                                                                                                                                               |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Local rules**    | Always runs in browser using deterministic English, Hindi, and Hinglish clause rules (`src/parser.ts` and `src/report.ts`). Attachments stay local preview-only (`Local draft`). Works offline and without any Firebase keys.                                                                                                                                          |
 | **Managed Gemini** | Optional client integration via Firebase AI Logic (`src/gemini.ts`) gated by a modal confirmation step (`Consent`), schema validation (`src/validation.ts`), and request race/abort isolation (`src/session.ts`). Never overwrites valid AI output with stale local guesses, and never labels a failed/fallback draft as Gemini. Requires configuration and App Check. |
-| **Portable HTML** | Built via `npm run portable` (`portable/index.html`, exported locally as `LIFEBridge_Local_Demo.html`). Excludes Firebase, Gemini, debug App Check bootstrap, and dev QA tools (`src/quality.ts`), and embeds third-party notices inline. |
+| **Portable HTML**  | Built via `npm run portable` (`portable/index.html`, exported locally as `LIFEBridge_Local_Demo.html`). Excludes Firebase, Gemini, debug App Check bootstrap, and dev QA tools (`src/quality.ts`), and embeds third-party notices inline.                                                                                                                              |
 
 ## Core design & safety boundaries
 
@@ -62,15 +62,15 @@ npm audit --omit=dev     # Audit production runtime dependencies
 
 ## What we checked
 
-On Node 24.24.0, all **79 tests** passed, including 11 independent review cases. The default entry bundle measured **103,032 bytes** gzipped (within the 110,000-byte entry budget). The production dependency audit reported zero known vulnerabilities. [Evaluation and reproduction notes](docs/Evaluation.md) include setup details and test limits.
+All **79 tests** pass (`0` failed, `0` skipped, including 11 independent review cases in [`tests/LIFEBridge_review.test.mjs`](tests/LIFEBridge_review.test.mjs)). The default entry bundle measured **104,262 bytes** gzipped (within the 110,000-byte entry budget). The production dependency audit reported zero known vulnerabilities. [Evaluation and reproduction notes](docs/Evaluation.md) include setup details, runtime checks, and test limits.
 
-| Scenario | Behaviour checked |
-|---|---|
-| Two sources disagree about a gate | Keep both candidates visible without treating upload order as evidence of chronology. |
+| Scenario                                                           | Behaviour checked                                                                              |
+| ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------- |
+| Two sources disagree about a gate                                  | Keep both candidates visible without treating upload order as evidence of chronology.          |
 | One gate has an injury report and another has no reported injuries | Preserve the association in the private brief and omit precise gates from the shareable draft. |
-| A road is cut off | Report blocked access without inferring that people are stranded. |
-| The reviewer edits a report while an analysis is pending | Ignore the superseded result. |
-| A simulated remote request fails | Identify the text-only fallback and omit unprocessed media. |
+| A road is cut off                                                  | Report blocked access without inferring that people are stranded.                              |
+| The reviewer edits a report while an analysis is pending           | Ignore the superseded result.                                                                  |
+| A simulated remote request fails                                   | Identify the text-only fallback and omit unprocessed media.                                    |
 
 The final hosted Gemini text and media flows, production App Check, native screen readers and physical print output still need verification. The screenshots below show local text mode.
 

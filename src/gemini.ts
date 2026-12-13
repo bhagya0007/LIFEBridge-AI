@@ -134,17 +134,11 @@ function encode(file: File, signal?: AbortSignal) {
   })
 }
 
-export async function analyze(
-  messages: string[],
-  files: Attachment[],
+async function buildPromptParts(
+  plan: ReturnType<typeof buildSourcePlan>,
   role: Role,
   signal?: AbortSignal,
-) {
-  const plan = buildSourcePlan(messages, files)
-  if (plan.ids.length === 0) {
-    throw new AppConfigError('media', 'No sources provided')
-  }
-
+): Promise<Part[]> {
   const manifest: string[] = []
   const parts: Part[] = [{ type: 'text', text: 'Reporter relation: ' + role }]
 
@@ -153,10 +147,19 @@ export async function analyze(
     parts.push({ type: 'text', text: JSON.stringify({ id: entry.id, message: entry.text }) })
   }
 
-  for (const entry of plan.mediaEntries) {
-    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
-    await inspectMedia(entry.attachment.file)
-    const { id, attachment: a } = entry
+  const encodedMedia = await Promise.all(
+    plan.mediaEntries.map(async ({ id, attachment: a }) => {
+      if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+      await inspectMedia(a.file)
+      return {
+        id,
+        a,
+        data: await encode(a.file, signal),
+      }
+    }),
+  )
+
+  for (const { id, a, data } of encodedMedia) {
     manifest.push(`id ${id} = ${a.kind} attachment (${a.file.name})`)
     parts.push(
       {
@@ -170,7 +173,7 @@ export async function analyze(
         type: 'inlineData',
         inlineData: {
           mimeType: a.file.type === 'audio/x-wav' ? 'audio/wav' : a.file.type,
-          data: await encode(a.file, signal),
+          data,
         },
       },
     )
@@ -180,8 +183,23 @@ export async function analyze(
     type: 'text',
     text: `Return one JSON entry for each listed source id (${manifest.join('; ')}).`,
   })
+  return parts
+}
 
+export async function analyze(
+  messages: string[],
+  files: Attachment[],
+  role: Role,
+  signal?: AbortSignal,
+) {
+  const plan = buildSourcePlan(messages, files)
+  if (plan.ids.length === 0) {
+    throw new AppConfigError('media', 'No sources provided')
+  }
+
+  const parts = await buildPromptParts(plan, role, signal)
   if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+
   const app = getFirebaseApp()
   const appCheck = ensureAppCheck(app)
   await getToken(appCheck)

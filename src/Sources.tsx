@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import {
   AudioLines,
   ImagePlus,
@@ -21,6 +21,7 @@ type Props = {
   role: Role
   changeRole: (r: Role) => void
   messages: string[]
+  textCount?: number
   change: (a: string[]) => void
   files: Attachment[]
   attach: (a: Attachment[]) => void
@@ -31,6 +32,17 @@ type Props = {
   error: string
   stale: boolean
 }
+
+const ROLE_OPTIONS: Array<{ value: Role; en: string; hi: string; Icon: typeof MapPin }> = [
+  { value: 'here', en: 'At the scene', hi: 'घटनास्थल पर', Icon: MapPin },
+  { value: 'remote', en: 'Remotely', hi: 'दूर से', Icon: Send },
+  { value: 'unsure', en: 'Unsure', hi: 'पता नहीं', Icon: Radio },
+]
+
+const MEDIA_ACCEPT = {
+  image: 'image/jpeg,image/png,image/webp',
+  audio: 'audio/mpeg,audio/mp4,audio/wav,audio/ogg,audio/webm',
+} as const
 
 const attachmentIds = new WeakMap<File, number>()
 let nextAttachmentId = 1
@@ -56,16 +68,60 @@ function primaryActionLabel(busy: boolean, ready: boolean, stale: boolean, h: bo
   return h ? 'सारांश अपडेट करें' : 'Update brief'
 }
 
-function Media({
+const MessageField = memo(function MessageField({
+  index,
+  value,
+  removable,
+  h,
+  onEdit,
+  onRemove,
+}: {
+  index: number
+  value: string
+  removable: boolean
+  h: boolean
+  onEdit: (index: number, nextValue: string) => void
+  onRemove: (index: number) => void
+}) {
+  return (
+    <div className="source-box">
+      <div className="row between">
+        <label htmlFor={'s' + index}>
+          {h ? 'संदेश' : 'Message'} {index + 1}
+        </label>
+        {removable && (
+          <button
+            type="button"
+            className="icon tiny"
+            aria-label={(h ? 'संदेश हटाएँ ' : 'Remove message ') + (index + 1)}
+            onClick={() => onRemove(index)}
+          >
+            <Trash2 />
+          </button>
+        )}
+      </div>
+      <textarea
+        id={'s' + index}
+        value={value}
+        rows={2}
+        maxLength={1200}
+        placeholder={h ? 'काल्पनिक संदेश लिखें या पेस्ट करें…' : 'Paste or type a fictional message…'}
+        onChange={(e) => onEdit(index, e.target.value)}
+      />
+    </div>
+  )
+})
+
+const Media = memo(function Media({
   item,
   index,
   h,
-  remove,
+  onRemove,
 }: {
   item: Attachment
   index: number
   h: boolean
-  remove: () => void
+  onRemove: (index: number) => void
 }) {
   const [url, setUrl] = useState('')
   useEffect(() => {
@@ -99,19 +155,151 @@ function Media({
         type="button"
         className="icon"
         aria-label={(h ? 'हटाएँ ' : 'Remove ') + item.file.name}
-        onClick={remove}
+        onClick={() => onRemove(index)}
       >
         <X />
       </button>
     </div>
   )
-}
+})
+
+const MediaPickers = memo(function MediaPickers({
+  h,
+  disabled,
+  onPick,
+}: {
+  h: boolean
+  disabled: boolean
+  onPick: (file?: File) => void
+}) {
+  return (
+    <>
+      {(['image', 'audio'] as const).map((mode) => (
+        <label className={'file-control plain' + (disabled ? ' disabled' : '')} key={mode}>
+          {mode === 'image' ? <ImagePlus /> : <AudioLines />}
+          {mode === 'image' ? (h ? 'चित्र' : 'Image') : h ? 'ऑडियो' : 'Audio'}
+          <input
+            type="file"
+            aria-label={
+              mode === 'image'
+                ? h
+                  ? 'चित्र या स्क्रीनशॉट'
+                  : 'Image or screenshot'
+                : h
+                  ? 'आवाज़ की फ़ाइल'
+                  : 'Audio file'
+            }
+            disabled={disabled}
+            accept={MEDIA_ACCEPT[mode]}
+            onChange={(e) => {
+              onPick(e.target.files?.[0])
+              e.target.value = ''
+            }}
+          />
+        </label>
+      ))}
+    </>
+  )
+})
+
+const RoleSwitch = memo(function RoleSwitch({
+  h,
+  role,
+  onSelect,
+}: {
+  h: boolean
+  role: Role
+  onSelect: (r: Role) => void
+}) {
+  return (
+    <>
+      <div className="role-label" id="reporting">
+        {h ? 'आप कहाँ से रिपोर्ट कर रहे हैं?' : 'Where are you reporting from?'}
+      </div>
+      <div className="row switch" role="group" aria-labelledby="reporting">
+        {ROLE_OPTIONS.map(({ value, en, hi, Icon }) => (
+          <button
+            type="button"
+            key={value}
+            aria-pressed={role === value}
+            onClick={() => onSelect(value)}
+          >
+            <Icon />
+            {h ? hi : en}
+          </button>
+        ))}
+      </div>
+    </>
+  )
+})
+
+const SourceSubmitFooter = memo(function SourceSubmitFooter({
+  h,
+  busy,
+  ready,
+  stale,
+  hasText,
+  hasFiles,
+  error,
+  onAsk,
+  onRefresh,
+}: {
+  h: boolean
+  busy: boolean
+  ready: boolean
+  stale: boolean
+  hasText: boolean
+  hasFiles: boolean
+  error: string
+  onAsk: () => void
+  onRefresh: () => void
+}) {
+  return (
+    <div className="edit-actions">
+      <button
+        type="button"
+        className="primary form-button"
+        disabled={busy || (!hasText && !(ready && hasFiles))}
+        onClick={ready ? onAsk : onRefresh}
+      >
+        {busy ? <RefreshCw className="spin" /> : <Sparkles />}
+        {primaryActionLabel(busy, ready, stale, h)}
+      </button>
+      {ready && (
+        <button
+          type="button"
+          className="plain local-option"
+          disabled={!hasText || busy}
+          onClick={onRefresh}
+        >
+          {h ? 'स्थानीय नियम इस्तेमाल करें' : 'Use local text rules instead'}
+        </button>
+      )}
+      {error && (
+        <small role="alert" className="error">
+          {error}
+        </small>
+      )}
+      <small className="privacy row">
+        <ShieldCheck />
+        {ready
+          ? h
+            ? 'सहमति के बाद ही डेटा भेजा जाता है।'
+            : 'Nothing sent without your confirmation.'
+          : h
+            ? 'स्थानीय डेमो • केवल टेक्स्ट के नियम'
+            : 'Local demo · Text rules only · No uploads'}
+      </small>
+    </div>
+  )
+})
 
 export const Sources = memo(function Sources({
   h,
   role,
   changeRole,
   messages,
+  textCount,
   change,
   files,
   attach,
@@ -126,28 +314,74 @@ export const Sources = memo(function Sources({
   const panelRef = useRef<HTMLElement>(null)
   const editor = useRef<HTMLDivElement>(null)
   const filesRef = useRef(files)
+  const messagesRef = useRef(messages)
   useEffect(() => {
     filesRef.current = files
   }, [files])
+  useEffect(() => {
+    messagesRef.current = messages
+  }, [messages])
 
-  const options: [Role, string, typeof MapPin][] = [
-    ['here', h ? 'घटनास्थल पर' : 'At the scene', MapPin],
-    ['remote', h ? 'दूर से' : 'Remotely', Send],
-    ['unsure', h ? 'पता नहीं' : 'Unsure', Radio],
-  ]
-  const hasText = messages.some((x) => x.trim())
+  const activeTextCount = textCount ?? messages.filter((m) => m.trim()).length
 
-  async function add(file?: File) {
-    if (!file || filesRef.current.length >= 2) return
-    try {
-      const item = await inspectMedia(file)
-      if (filesRef.current.length >= 2) return
-      attach([...filesRef.current, item])
-      setError(false)
-    } catch {
-      setError(true)
-    }
-  }
+  const add = useCallback(
+    async (file?: File) => {
+      if (!file || filesRef.current.length >= 2) return
+      try {
+        const item = await inspectMedia(file)
+        if (filesRef.current.length >= 2) return
+        attach([...filesRef.current, item])
+        setError(false)
+      } catch {
+        setError(true)
+      }
+    },
+    [attach],
+  )
+
+  const editMessageAt = useCallback(
+    (index: number, nextValue: string) => {
+      change(messagesRef.current.map((old, j) => (j === index ? nextValue : old)))
+    },
+    [change],
+  )
+
+  const removeMessageAt = useCallback(
+    (index: number) => {
+      const nextIdx = Math.max(0, index - 1)
+      change(messagesRef.current.filter((_, j) => index !== j))
+      requestAnimationFrame(() => editor.current?.querySelectorAll('textarea')[nextIdx]?.focus())
+    },
+    [change],
+  )
+
+  const addMessageField = useCallback(() => {
+    const current = messagesRef.current
+    change([...current, ''])
+    requestAnimationFrame(() =>
+      editor.current?.querySelectorAll('textarea')[current.length]?.focus(),
+    )
+  }, [change])
+
+  const removeMediaAt = useCallback(
+    (index: number) => {
+      const nextCount = filesRef.current.length - 1
+      attach(filesRef.current.filter((_, j) => j !== index))
+      requestAnimationFrame(() => {
+        if (nextCount > 0) {
+          const target = Math.min(index, nextCount - 1)
+          panelRef.current
+            ?.querySelectorAll<HTMLButtonElement>('.media button.icon')
+            [target]?.focus()
+        } else {
+          panelRef.current
+            ?.querySelector<HTMLInputElement>('.source-controls input[type="file"]')
+            ?.focus()
+        }
+      })
+    },
+    [attach],
+  )
 
   return (
     <section ref={panelRef} className="card editor" aria-labelledby="sources-title">
@@ -157,125 +391,37 @@ export const Sources = memo(function Sources({
           {h ? 'आपके स्रोत' : 'Your sources'}
         </h2>
         <span className="quiet count">
-          {messages.filter((m) => m.trim()).length + files.length} {h ? 'स्रोत' : 'added'}
+          {activeTextCount + files.length} {h ? 'स्रोत' : 'added'}
         </span>
       </div>
-      <div className="role-label" id="reporting">
-        {h ? 'आप कहाँ से रिपोर्ट कर रहे हैं?' : 'Where are you reporting from?'}
-      </div>
-      <div className="row switch" role="group" aria-labelledby="reporting">
-        {options.map(([v, l, Icon]) => (
-          <button type="button" key={v} aria-pressed={role === v} onClick={() => changeRole(v)}>
-            <Icon />
-            {l}
-          </button>
-        ))}
-      </div>
+      <RoleSwitch h={h} role={role} onSelect={changeRole} />
       <div ref={editor} className="text-sources">
         {messages.map((m, i) => (
-          <div className="source-box" key={i}>
-            <div className="row between">
-              <label htmlFor={'s' + i}>
-                {h ? 'संदेश' : 'Message'} {i + 1}
-              </label>
-              {messages.length > 1 && (
-                <button
-                  type="button"
-                  className="icon tiny"
-                  aria-label={(h ? 'संदेश हटाएँ ' : 'Remove message ') + (i + 1)}
-                  onClick={() => {
-                    const nextIdx = Math.max(0, i - 1)
-                    change(messages.filter((_, j) => i !== j))
-                    requestAnimationFrame(() =>
-                      editor.current?.querySelectorAll('textarea')[nextIdx]?.focus(),
-                    )
-                  }}
-                >
-                  <Trash2 />
-                </button>
-              )}
-            </div>
-            <textarea
-              id={'s' + i}
-              value={m}
-              rows={2}
-              maxLength={1200}
-              placeholder={h ? 'काल्पनिक संदेश लिखें या पेस्ट करें…' : 'Paste or type a fictional message…'}
-              onChange={(e) => change(messages.map((old, j) => (j === i ? e.target.value : old)))}
-            />
-          </div>
+          <MessageField
+            key={i}
+            index={i}
+            value={m}
+            removable={messages.length > 1}
+            h={h}
+            onEdit={editMessageAt}
+            onRemove={removeMessageAt}
+          />
         ))}
       </div>
       {files.map((a, i) => (
-        <Media
-          item={a}
-          index={i}
-          h={h}
-          key={getAttachmentKey(a.file)}
-          remove={() => {
-            const nextCount = files.length - 1
-            attach(files.filter((_, j) => j !== i))
-            requestAnimationFrame(() => {
-              if (nextCount > 0) {
-                const target = Math.min(i, nextCount - 1)
-                panelRef.current
-                  ?.querySelectorAll<HTMLButtonElement>('.media button.icon')
-                  [target]?.focus()
-              } else {
-                panelRef.current
-                  ?.querySelector<HTMLInputElement>('.source-controls input[type="file"]')
-                  ?.focus()
-              }
-            })
-          }}
-        />
+        <Media item={a} index={i} h={h} key={getAttachmentKey(a.file)} onRemove={removeMediaAt} />
       ))}
       <div className="row source-controls">
         <button
           type="button"
           className="plain"
           disabled={messages.length >= 4}
-          onClick={() => {
-            change([...messages, ''])
-            requestAnimationFrame(() =>
-              editor.current?.querySelectorAll('textarea')[messages.length]?.focus(),
-            )
-          }}
+          onClick={addMessageField}
         >
           <Plus />
           {h ? 'संदेश जोड़ें' : 'Add text'}
         </button>
-        {(['image', 'audio'] as const).map((mode) => (
-          <label
-            className={'file-control plain' + (files.length >= 2 ? ' disabled' : '')}
-            key={mode}
-          >
-            {mode === 'image' ? <ImagePlus /> : <AudioLines />}
-            {mode === 'image' ? (h ? 'चित्र' : 'Image') : h ? 'ऑडियो' : 'Audio'}
-            <input
-              type="file"
-              aria-label={
-                mode === 'image'
-                  ? h
-                    ? 'चित्र या स्क्रीनशॉट'
-                    : 'Image or screenshot'
-                  : h
-                    ? 'आवाज़ की फ़ाइल'
-                    : 'Audio file'
-              }
-              disabled={files.length >= 2}
-              accept={
-                mode === 'image'
-                  ? 'image/jpeg,image/png,image/webp'
-                  : 'audio/mpeg,audio/mp4,audio/wav,audio/ogg,audio/webm'
-              }
-              onChange={(e) => {
-                add(e.target.files?.[0])
-                e.target.value = ''
-              }}
-            />
-          </label>
-        ))}
+        <MediaPickers h={h} disabled={files.length >= 2} onPick={add} />
       </div>
       {fileError && (
         <small role="alert" className="error">
@@ -295,42 +441,17 @@ export const Sources = memo(function Sources({
               : 'Preview only. Describe the file in text for local analysis. Media analysis requires Gemini setup.'}
         </small>
       )}
-      <div className="edit-actions">
-        <button
-          type="button"
-          className="primary form-button"
-          disabled={busy || (!hasText && !(ready && files.length))}
-          onClick={ready ? ask : refresh}
-        >
-          {busy ? <RefreshCw className="spin" /> : <Sparkles />}
-          {primaryActionLabel(busy, ready, stale, h)}
-        </button>
-        {ready && (
-          <button
-            type="button"
-            className="plain local-option"
-            disabled={!hasText || busy}
-            onClick={refresh}
-          >
-            {h ? 'स्थानीय नियम इस्तेमाल करें' : 'Use local text rules instead'}
-          </button>
-        )}
-        {error && (
-          <small role="alert" className="error">
-            {error}
-          </small>
-        )}
-        <small className="privacy row">
-          <ShieldCheck />
-          {ready
-            ? h
-              ? 'सहमति के बाद ही डेटा भेजा जाता है।'
-              : 'Nothing sent without your confirmation.'
-            : h
-              ? 'स्थानीय डेमो • केवल टेक्स्ट के नियम'
-              : 'Local demo · Text rules only · No uploads'}
-        </small>
-      </div>
+      <SourceSubmitFooter
+        h={h}
+        busy={busy}
+        ready={ready}
+        stale={stale}
+        hasText={activeTextCount > 0}
+        hasFiles={files.length > 0}
+        error={error}
+        onAsk={ask}
+        onRefresh={refresh}
+      />
     </section>
   )
 })
