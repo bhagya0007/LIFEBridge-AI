@@ -1,19 +1,12 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import {
-  BookOpen,
-  Check,
-  Copy,
-  ExternalLink,
-  FileText,
-  Phone,
-  Printer,
-  ShieldCheck,
-  X,
-} from 'lucide-react'
-import { draft, resources, type Brief, type Role } from './report.ts'
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Check, Copy, FileText, Phone, Printer, ShieldCheck, TriangleAlert, X } from 'lucide-react'
+import { Directory } from './Directory.tsx'
+import { draft, type Brief, type Role } from './report.ts'
 import { writeClipboard } from './session.ts'
 
+export { Directory }
 export type Panel = 'guide' | 'directory' | 'review' | 'consent' | 'new' | 'cases'
+
 export function Dialog({
   title,
   close,
@@ -27,7 +20,8 @@ export function Dialog({
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   useLayoutEffect(() => {
-    const el = ref.current!
+    const el = ref.current
+    if (!el) return
     const origin = document.activeElement
     el.showModal()
     return () => {
@@ -56,31 +50,7 @@ export function Dialog({
     </dialog>
   )
 }
-export function Directory({ h, items = resources }: { h: boolean; items?: typeof resources }) {
-  return (
-    <div className="directory">
-      {items.map((r) => (
-        <a key={r.url} className="row" target="_blank" href={r.url} rel="noreferrer noopener">
-          <span className="round">{r.number ? <Phone /> : <BookOpen />}</span>
-          <span>
-            <strong>
-              {r.name[+h]} {r.number && '· ' + r.number}
-            </strong>
-            <small>
-              {r.note[+h]} · {r.origin}
-            </small>
-          </span>
-          <ExternalLink size={16} />
-        </a>
-      ))}
-      <small>
-        {h
-          ? 'स्रोत 13 दिसंबर 2026 को जाँचे गए। लिंक नई टैब में खुलते हैं।'
-          : 'Listings checked 13 Dec 2026. Source links open in a new tab.'}
-      </small>
-    </div>
-  )
-}
+
 export function Guide({ h, ready }: { h: boolean; ready: boolean }) {
   return (
     <div className="guide">
@@ -120,13 +90,32 @@ export function Guide({ h, ready }: { h: boolean; ready: boolean }) {
     </div>
   )
 }
+
+function copyStatusLabel(status: string, h: boolean): string {
+  if (status === 'manual') {
+    return h
+      ? 'टेक्स्ट चुनकर अपने डिवाइस से कॉपी करें।'
+      : 'Use your device’s Copy command on the selected text.'
+  }
+  if (status === 'copied') {
+    return h ? 'कॉपी हो गई। किसी को नहीं भेजा गया।' : 'Copied to clipboard. Nothing was sent.'
+  }
+  return h ? 'यह केवल ड्राफ्ट है।' : 'Draft only. Nothing is sent automatically.'
+}
+
 export function Review({ b, h, role, site }: { b: Brief; h: boolean; role: Role; site: string }) {
   const [privateMode, setPrivate] = useState(false)
   const [edit, editDraft] = useState<string | null>(null)
   const [status, setStatus] = useState('')
-  const value = (privateMode ? edit : null) ?? draft(b, h, privateMode, role, site, '')
   const preview = useRef<HTMLParagraphElement>(null)
   const draftField = useRef<HTMLTextAreaElement>(null)
+
+  const generatedDraft = useMemo(
+    () => (privateMode && edit !== null ? '' : draft(b, h, privateMode, role, site, '')),
+    [b, h, privateMode, role, site, edit],
+  )
+  const value = privateMode && edit !== null ? edit : generatedDraft
+
   async function copy() {
     if ((await writeClipboard(value)) === 'copied') {
       setStatus('copied')
@@ -146,10 +135,12 @@ export function Review({ b, h, role, site }: { b: Brief; h: boolean; role: Role;
     }
     setStatus('manual')
   }
+
   return (
     <>
       <div className="switch row" role="group" aria-label={h ? 'रिपोर्ट का प्रकार' : 'Report type'}>
         <button
+          type="button"
           aria-pressed={!privateMode}
           onClick={() => {
             setPrivate(false)
@@ -160,6 +151,7 @@ export function Review({ b, h, role, site }: { b: Brief; h: boolean; role: Role;
           {h ? 'साझा प्रति' : 'Shareable'}
         </button>
         <button
+          type="button"
           aria-pressed={privateMode}
           onClick={() => {
             setPrivate(true)
@@ -179,7 +171,7 @@ export function Review({ b, h, role, site }: { b: Brief; h: boolean; role: Role;
             ? 'मूल संदेश, सटीक पता, फ़ाइलें और निजी नोट शामिल नहीं हैं।'
             : 'Omits raw messages, exact landmarks, attachments and private notes.'}
       </p>
-      {privateMode ? (
+      {privateMode && (
         <label className="extra">
           {h ? 'निजी ड्राफ्ट संपादित करें' : 'Edit private call draft'}
           <textarea
@@ -196,36 +188,30 @@ export function Review({ b, h, role, site }: { b: Brief; h: boolean; role: Role;
             {h ? 'बंद करने पर बदलाव मिटेंगे।' : 'Edits are cleared when you close this window.'}
           </small>
         </label>
-      ) : null}
+      )}
       <p className={'paper' + (privateMode ? ' private-print' : '')} ref={preview}>
         {value}
       </p>
       <div className="row review-actions">
-        <button className="primary" disabled={!value.trim()} onClick={copy}>
+        <button type="button" className="primary" disabled={!value.trim()} onClick={copy}>
           {status === 'copied' ? <Check /> : <Copy />}
           {status === 'copied' ? (h ? 'कॉपी हो गई' : 'Copied') : h ? 'कॉपी करें' : 'Copy text'}
         </button>
-        <button className="outline" disabled={!value.trim()} onClick={() => window.print()}>
+        <button
+          type="button"
+          className="outline"
+          disabled={!value.trim()}
+          onClick={() => window.print()}
+        >
           <Printer />
           {h ? 'प्रिंट / PDF' : 'Print / PDF'}
         </button>
       </div>
-      <small role="status">
-        {status === 'manual'
-          ? h
-            ? 'टेक्स्ट चुनकर अपने डिवाइस से कॉपी करें।'
-            : 'Use your device’s Copy command on the selected text.'
-          : status === 'copied'
-            ? h
-              ? 'कॉपी हो गई। किसी को नहीं भेजा गया।'
-              : 'Copied to clipboard. Nothing was sent.'
-            : h
-              ? 'यह केवल ड्राफ्ट है।'
-              : 'Draft only. Nothing is sent automatically.'}
-      </small>
+      <small role="status">{copyStatusLabel(status, h)}</small>
     </>
   )
 }
+
 export function Consent({ h, send, close }: { h: boolean; send: () => void; close: () => void }) {
   return (
     <div className="guide">
@@ -248,14 +234,96 @@ export function Consent({ h, send, close }: { h: boolean; send: () => void; clos
         {h ? 'सेवा की शर्तें' : 'Gemini service terms'}
       </a>
       <div className="row review-actions">
-        <button className="outline" onClick={close}>
+        <button type="button" className="outline" onClick={close}>
           {h ? 'वापस' : 'Cancel'}
         </button>
-        <button className="primary" onClick={send}>
+        <button type="button" className="primary" onClick={send}>
           <FileText />
           {h ? 'मैं 18+ हूँ, काल्पनिक डेटा भेजें' : 'I’m 18+ · Send fictional data'}
         </button>
       </div>
     </div>
+  )
+}
+
+type ModalHostProps = {
+  panel: Panel
+  title: string
+  h: boolean
+  ready: boolean
+  role: Role
+  site: string
+  brief: Brief | null
+  samples: Array<{ name: [string, string] }>
+  close: () => void
+  cancelConsent: () => void
+  run: () => void
+  load: (i: number) => void
+}
+
+export default function ModalHost({
+  panel,
+  title,
+  h,
+  ready,
+  role,
+  site,
+  brief,
+  samples,
+  close,
+  cancelConsent,
+  run,
+  load,
+}: ModalHostProps) {
+  return (
+    <Dialog title={title} close={panel === 'consent' ? cancelConsent : close} h={h}>
+      {panel === 'guide' && <Guide h={h} ready={ready} />}
+      {panel === 'directory' && (
+        <>
+          <div className="info emergency-info">
+            <TriangleAlert />
+            {h
+              ? 'भारत में तत्काल खतरा हो तो अभी 112 पर कॉल करें। यह डेमो कॉल नहीं करता।'
+              : 'For immediate danger in India, call 112 now. This demo cannot place calls.'}
+          </div>
+          <Directory h={h} />
+        </>
+      )}
+      {panel === 'review' && brief && <Review h={h} role={role} site={site} b={brief} />}
+      {panel === 'consent' && <Consent send={run} close={cancelConsent} h={h} />}
+      {panel === 'cases' && (
+        <>
+          <p>
+            {h
+              ? 'उदाहरण खोलने से वर्तमान विवरण बदलेंगे।'
+              : 'Choose a fictional example to replace the current draft.'}
+          </p>
+          <div className="examples">
+            {samples.map((s, i) => (
+              <button type="button" className="outline" key={i} onClick={() => load(i)}>
+                {s.name[+h]}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+      {panel === 'new' && (
+        <>
+          <p>
+            {h
+              ? 'सभी संदेश, फ़ाइलें और ड्राफ्ट इस पेज से हटा दिए जाएँगे।'
+              : 'This clears the messages, attachments and draft from this page.'}
+          </p>
+          <div className="row review-actions">
+            <button type="button" className="outline" onClick={close}>
+              {h ? 'रद्द करें' : 'Cancel'}
+            </button>
+            <button type="button" className="primary" onClick={() => load(-1)}>
+              {h ? 'साफ़ करें' : 'Clear and start'}
+            </button>
+          </div>
+        </>
+      )}
+    </Dialog>
   )
 }

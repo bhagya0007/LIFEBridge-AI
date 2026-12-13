@@ -1,6 +1,7 @@
+import { memo } from 'react'
 import type { Kind } from './report.ts'
 
-export function Mark() {
+export const Mark = memo(function Mark() {
   return (
     <svg width="40" height="40" viewBox="0 0 44 44" aria-hidden="true">
       <rect x="1" y="1" width="42" height="42" rx="13" fill="#087468" />
@@ -14,9 +15,9 @@ export function Mark() {
       </g>
     </svg>
   )
-}
+})
 // Decorative scene only. It does not represent the supplied photo or a real location.
-export function Scene({ kind, school }: { kind: Kind; school: boolean }) {
+export const Scene = memo(function Scene({ kind, school }: { kind: Kind; school: boolean }) {
   const wet = kind === 'flood'
   return (
     <svg
@@ -132,4 +133,4 @@ export function Scene({ kind, school }: { kind: Kind; school: boolean }) {
       <rect width="128" height="173" fill="url(#wash)" />
     </svg>
   )
-}
+})

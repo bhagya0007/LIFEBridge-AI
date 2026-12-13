@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { AppConfigError, classifyGeminiError, describeGeminiError } from '../src/aiError.ts'
 import {
   canUseAppCheckDebug,
@@ -232,19 +232,11 @@ test('clarifications and repeated claims never override the reported site', () =
   assert.equal(b.conflict, false)
 })
 test('no in-app persistence or HTML injection sinks in the reporting path', () => {
-  for (const filename of [
-    'aiError.ts',
-    'config.ts',
-    'main.tsx',
-    'Sources.tsx',
-    'BriefCard.tsx',
-    'Panels.tsx',
-    'gemini.ts',
-    'parser.ts',
-    'report.ts',
-    'session.ts',
-    'validation.ts',
-  ]) {
+  const srcFiles = readdirSync(new URL('../src', import.meta.url)).filter(
+    (name) => (name.endsWith('.ts') || name.endsWith('.tsx')) && name !== 'quality.ts',
+  )
+  assert.ok(srcFiles.length >= 11)
+  for (const filename of srcFiles) {
     const code = readFileSync(new URL('../src/' + filename, import.meta.url), 'utf8')
     assert.doesNotMatch(
       code,
@@ -1691,4 +1683,20 @@ test('A cut-off road alone does not establish that people are stranded', () => {
   assert.ok(b.blocked && b.trapped && b.urgent)
   const isolated = localBrief(['Three people are cut off near the school.'])
   assert.ok(isolated.trapped && isolated.urgent && !isolated.blocked)
+})
+
+test('Code quality and efficiency invariants: single-pass action plan, precompiled regexes, and clean module boundaries', () => {
+  const b = localBrief([
+    'Children are stuck near the school in Delhi, roads are blocked and water levels are rising.',
+  ])
+  const rec = recommended(b)
+  assert.deepEqual(actionPlan(b, 'remote', false, rec), actionPlan(b, 'remote', false))
+
+  const patternsCode = readFileSync(new URL('../src/patterns.ts', import.meta.url), 'utf8')
+  const runtimeSection = patternsCode.slice(patternsCode.indexOf('export function normalizeInput'))
+  assert.doesNotMatch(runtimeSection, /\bnew RegExp\b/)
+
+  const entryCode = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8')
+  assert.match(entryCode, /\buseMemo\b/)
+  assert.match(entryCode, /\buseCallback\b/)
 })

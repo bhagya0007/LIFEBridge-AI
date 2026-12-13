@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import {
   AudioLines,
   ImagePlus,
@@ -32,9 +32,28 @@ type Props = {
   stale: boolean
 }
 
+const attachmentIds = new WeakMap<File, number>()
+let nextAttachmentId = 1
+
+function getAttachmentKey(file: File): number {
+  let id = attachmentIds.get(file)
+  if (id === undefined) {
+    id = nextAttachmentId++
+    attachmentIds.set(file, id)
+  }
+  return id
+}
+
 function formatBytes(bytes: number): string {
   if (bytes >= 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(2) + ' MB'
   return Math.max(1, Math.round(bytes / 1024)) + ' KB'
+}
+
+function primaryActionLabel(busy: boolean, ready: boolean, stale: boolean, h: boolean): string {
+  if (busy) return h ? 'विश्लेषण जारी है…' : 'Analysing…'
+  if (ready) return h ? 'Gemini से विश्लेषण' : 'Analyse with Gemini'
+  if (stale) return h ? 'सारांश बनाएँ' : 'Build brief'
+  return h ? 'सारांश अपडेट करें' : 'Update brief'
 }
 
 function Media({
@@ -64,7 +83,11 @@ function Media({
   return (
     <div className="row media">
       {item.kind === 'image' ? (
-        <img alt={h ? 'चुना हुआ चित्र' : 'Selected source preview'} src={url || undefined} />
+        <img
+          decoding="async"
+          alt={h ? 'चुना हुआ चित्र' : 'Selected source preview'}
+          src={url || undefined}
+        />
       ) : (
         <audio src={url || undefined} controls preload="metadata" />
       )}
@@ -73,6 +96,7 @@ function Media({
         <span>{item.file.name}</span>
       </div>
       <button
+        type="button"
         className="icon"
         aria-label={(h ? 'हटाएँ ' : 'Remove ') + item.file.name}
         onClick={remove}
@@ -83,7 +107,7 @@ function Media({
   )
 }
 
-export function Sources({
+export const Sources = memo(function Sources({
   h,
   role,
   changeRole,
@@ -102,13 +126,17 @@ export function Sources({
   const panelRef = useRef<HTMLElement>(null)
   const editor = useRef<HTMLDivElement>(null)
   const filesRef = useRef(files)
-  filesRef.current = files
+  useEffect(() => {
+    filesRef.current = files
+  }, [files])
+
   const options: [Role, string, typeof MapPin][] = [
     ['here', h ? 'घटनास्थल पर' : 'At the scene', MapPin],
     ['remote', h ? 'दूर से' : 'Remotely', Send],
     ['unsure', h ? 'पता नहीं' : 'Unsure', Radio],
   ]
   const hasText = messages.some((x) => x.trim())
+
   async function add(file?: File) {
     if (!file || filesRef.current.length >= 2) return
     try {
@@ -120,6 +148,7 @@ export function Sources({
       setError(true)
     }
   }
+
   return (
     <section ref={panelRef} className="card editor" aria-labelledby="sources-title">
       <div className="row between">
@@ -136,7 +165,7 @@ export function Sources({
       </div>
       <div className="row switch" role="group" aria-labelledby="reporting">
         {options.map(([v, l, Icon]) => (
-          <button key={v} aria-pressed={role === v} onClick={() => changeRole(v)}>
+          <button type="button" key={v} aria-pressed={role === v} onClick={() => changeRole(v)}>
             <Icon />
             {l}
           </button>
@@ -151,6 +180,7 @@ export function Sources({
               </label>
               {messages.length > 1 && (
                 <button
+                  type="button"
                   className="icon tiny"
                   aria-label={(h ? 'संदेश हटाएँ ' : 'Remove message ') + (i + 1)}
                   onClick={() => {
@@ -181,7 +211,7 @@ export function Sources({
           item={a}
           index={i}
           h={h}
-          key={a.file.name + '-' + i}
+          key={getAttachmentKey(a.file)}
           remove={() => {
             const nextCount = files.length - 1
             attach(files.filter((_, j) => j !== i))
@@ -202,6 +232,7 @@ export function Sources({
       ))}
       <div className="row source-controls">
         <button
+          type="button"
           className="plain"
           disabled={messages.length >= 4}
           onClick={() => {
@@ -266,29 +297,21 @@ export function Sources({
       )}
       <div className="edit-actions">
         <button
+          type="button"
           className="primary form-button"
           disabled={busy || (!hasText && !(ready && files.length))}
           onClick={ready ? ask : refresh}
         >
           {busy ? <RefreshCw className="spin" /> : <Sparkles />}
-          {busy
-            ? h
-              ? 'विश्लेषण जारी है…'
-              : 'Analysing…'
-            : ready
-              ? h
-                ? 'Gemini से विश्लेषण'
-                : 'Analyse with Gemini'
-              : stale
-                ? h
-                  ? 'सारांश बनाएँ'
-                  : 'Build brief'
-                : h
-                  ? 'सारांश अपडेट करें'
-                  : 'Update brief'}
+          {primaryActionLabel(busy, ready, stale, h)}
         </button>
         {ready && (
-          <button className="plain local-option" disabled={!hasText || busy} onClick={refresh}>
+          <button
+            type="button"
+            className="plain local-option"
+            disabled={!hasText || busy}
+            onClick={refresh}
+          >
             {h ? 'स्थानीय नियम इस्तेमाल करें' : 'Use local text rules instead'}
           </button>
         )}
@@ -310,4 +333,4 @@ export function Sources({
       </div>
     </section>
   )
-}
+})

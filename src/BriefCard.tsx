@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { memo, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   BookOpen,
@@ -16,6 +16,7 @@ import {
   Users,
   Waypoints,
 } from 'lucide-react'
+import { Directory } from './Directory.tsx'
 import {
   actionPlan,
   evidenceItems,
@@ -32,7 +33,6 @@ import {
   type Role,
 } from './report.ts'
 import { Scene } from './Scene.tsx'
-import { Directory } from './Panels.tsx'
 
 function Evidence({
   b,
@@ -45,9 +45,9 @@ function Evidence({
   mediaStart: number
   files: Attachment[]
 }) {
-  return (
-    <div className="evidence">
-      {b.facts.map((f) => {
+  const rows = useMemo(
+    () =>
+      b.facts.map((f) => {
         const meta = b.metas.find((m) => m.id === f.id)
         const items = evidenceItems(f, meta, h)
         const media = f.id >= mediaStart ? files[f.id - mediaStart] : undefined
@@ -63,13 +63,19 @@ function Evidence({
                   ')'
                 : '')
             : (h ? 'संदेश ' : 'Message ') + f.id
-        return (
-          <div className="fact" key={f.id}>
-            <strong>{heading}</strong>
-            <div>{items.join(' · ') || (h ? 'कोई विवरण नहीं मिला' : 'No details extracted')}</div>
-          </div>
-        )
-      })}
+        return { id: f.id, heading, text: items.join(' · ') }
+      }),
+    [b, h, mediaStart, files],
+  )
+
+  return (
+    <div className="evidence">
+      {rows.map((row) => (
+        <div className="fact" key={row.id}>
+          <strong>{row.heading}</strong>
+          <div>{row.text || (h ? 'कोई विवरण नहीं मिला' : 'No details extracted')}</div>
+        </div>
+      ))}
       <small>
         {h
           ? 'स्रोत के दावों की स्वतंत्र पुष्टि नहीं हुई है।'
@@ -80,7 +86,8 @@ function Evidence({
 }
 
 function Actions({ b, role, h }: { b: Brief; role: Role; h: boolean }) {
-  const steps = actionPlan(b, role, h)
+  const items = useMemo(() => recommended(b), [b])
+  const steps = useMemo(() => actionPlan(b, role, h, items), [b, role, h, items])
   return (
     <div className="actions">
       <ol>
@@ -88,9 +95,24 @@ function Actions({ b, role, h }: { b: Brief; role: Role; h: boolean }) {
           <li key={i}>{step}</li>
         ))}
       </ol>
-      <Directory h={h} items={recommended(b)} />
+      <Directory h={h} items={items} />
     </div>
   )
+}
+
+function peopleSummaryLabel(b: Brief, h: boolean, unknownLabel: string): string {
+  if (b.trapped) {
+    if (b.trappedCounts.length === 1) return b.trappedCounts[0]
+    if (b.trappedChildren) return h ? 'बच्चे' : 'Children'
+    return unknownLabel
+  }
+  if (b.counts.length === 1) return b.counts[0]
+  if (b.children) return h ? 'बच्चे' : 'Children'
+  if (b.safeCounts.length === 1) {
+    return h ? `${b.safeCounts[0]} सुरक्षित` : `${b.safeCounts[0]} reported safe`
+  }
+  if (b.safeChildren) return h ? 'सुरक्षित' : 'Reported safe'
+  return unknownLabel
 }
 
 type Props = {
@@ -108,7 +130,7 @@ type Props = {
   onRetry?: () => void
 }
 
-export function BriefCard({
+export const BriefCard = memo(function BriefCard({
   b,
   h,
   role,
@@ -128,15 +150,24 @@ export function BriefCard({
   const inputRef = useRef<HTMLInputElement>(null)
   const editButtonRef = useRef<HTMLButtonElement>(null)
 
+  const derived = useMemo(
+    () => ({
+      titleText: title(b, h),
+      summaryText: summary(b, h),
+      warn: warning(b, h),
+      missing: missingDetails(b, h),
+      reason: urgencyReason(b, h),
+      questions: followUpQuestions(b, h),
+      peopleLabel: peopleSummaryLabel(b, h, h ? 'पता नहीं' : 'Unknown'),
+    }),
+    [b, h],
+  )
+
   const tabs: [string, typeof Flag][] = [
     [h ? 'सारांश' : 'Summary', ClipboardList],
     [h ? 'साक्ष्य' : 'Evidence', Waypoints],
     [h ? 'अगले कदम' : 'Next steps', Flag],
   ]
-  const warn = warning(b, h)
-  const missing = missingDetails(b, h)
-  const reason = urgencyReason(b, h)
-  const questions = followUpQuestions(b, h)
   const u = h ? 'पता नहीं' : 'Unknown'
 
   return (
@@ -154,7 +185,7 @@ export function BriefCard({
                 ? 'समीक्षा आवश्यक'
                 : 'Needs review'}
           </span>
-          <h2>{title(b, h)}</h2>
+          <h2>{derived.titleText}</h2>
           <div className="lead">
             <MapPin />
             {b.scene || (h ? 'स्थान अज्ञात' : 'Location unknown')} <span>·</span>{' '}
@@ -164,7 +195,7 @@ export function BriefCard({
       </div>
       <nav className="row tabs" aria-label={h ? 'सारांश के भाग' : 'Brief sections'}>
         {tabs.map(([label, Icon], i) => (
-          <button key={i} aria-pressed={tab === i} onClick={() => setTab(i)}>
+          <button type="button" key={i} aria-pressed={tab === i} onClick={() => setTab(i)}>
             <Icon />
             {label}
           </button>
@@ -221,7 +252,7 @@ export function BriefCard({
         )}
         {tab === 0 ? (
           <div>
-            <p className="desc">{summary(b, h)}</p>
+            <p className="desc">{derived.summaryText}</p>
             <div className="facts">
               <div>
                 <small>
@@ -242,34 +273,10 @@ export function BriefCard({
                   <Users />
                   {h ? 'लोग' : 'People'}
                 </small>
-                <strong>
-                  {b.trapped
-                    ? b.trappedCounts.length === 1
-                      ? b.trappedCounts[0]
-                      : b.trappedChildren
-                        ? h
-                          ? 'बच्चे'
-                          : 'Children'
-                        : u
-                    : b.counts.length === 1
-                      ? b.counts[0]
-                      : b.children
-                        ? h
-                          ? 'बच्चे'
-                          : 'Children'
-                        : b.safeCounts.length === 1
-                          ? h
-                            ? `${b.safeCounts[0]} सुरक्षित`
-                            : `${b.safeCounts[0]} reported safe`
-                          : b.safeChildren
-                            ? h
-                              ? 'सुरक्षित'
-                              : 'Reported safe'
-                            : u}
-                </strong>
+                <strong>{derived.peopleLabel}</strong>
               </div>
             </div>
-            {warn ? (
+            {derived.warn ? (
               <div className="warning">
                 <AlertTriangle />
                 <div>
@@ -282,7 +289,7 @@ export function BriefCard({
                         ? 'जानकारी जाँचें'
                         : 'Check the source'}
                   </strong>
-                  <span>{warn}</span>
+                  <span>{derived.warn}</span>
                 </div>
               </div>
             ) : (
@@ -297,11 +304,12 @@ export function BriefCard({
             )}
             <div className="breakdown">
               <p>
-                <strong>{h ? 'प्राथमिकता का आधार:' : 'Assessment basis:'}</strong> {reason}
+                <strong>{h ? 'प्राथमिकता का आधार:' : 'Assessment basis:'}</strong> {derived.reason}
               </p>
-              {missing.length > 0 && (
+              {derived.missing.length > 0 && (
                 <p>
-                  <strong>{h ? 'अधूरी जानकारी:' : 'Still missing:'}</strong> {missing.join(', ')}
+                  <strong>{h ? 'अधूरी जानकारी:' : 'Still missing:'}</strong>{' '}
+                  {derived.missing.join(', ')}
                 </p>
               )}
             </div>
@@ -318,7 +326,8 @@ export function BriefCard({
                   }}
                 >
                   <label htmlFor="clarification">
-                    {questions[0]} <span className="quiet">{h ? 'वैकल्पिक' : 'Optional'}</span>
+                    {derived.questions[0]}{' '}
+                    <span className="quiet">{h ? 'वैकल्पिक' : 'Optional'}</span>
                   </label>
                   <div className="row">
                     <input
@@ -329,7 +338,7 @@ export function BriefCard({
                       placeholder={h ? 'निजी कॉल में जानकारी जोड़ें' : 'Add to the private call brief'}
                       onChange={(e) => setText(e.target.value)}
                     />
-                    <button disabled={!text.trim()} className="outline">
+                    <button type="submit" disabled={!text.trim()} className="outline">
                       <Check />
                       {h ? 'जोड़ें' : 'Add'}
                     </button>
@@ -342,6 +351,7 @@ export function BriefCard({
                     <strong>{site}</strong>
                   </div>
                   <button
+                    type="button"
                     ref={editButtonRef}
                     className="plain"
                     onClick={() => {
@@ -354,15 +364,15 @@ export function BriefCard({
                   </button>
                 </div>
               )}
-              {questions.length > 1 && (
+              {derived.questions.length > 1 && (
                 <details className="more-questions">
                   <summary>
                     {h
-                      ? `अन्य उपयोगी प्रश्न (${questions.length - 1})`
-                      : `More questions to verify (${questions.length - 1})`}
+                      ? `अन्य उपयोगी प्रश्न (${derived.questions.length - 1})`
+                      : `More questions to verify (${derived.questions.length - 1})`}
                   </summary>
                   <ul>
-                    {questions.slice(1).map((q, i) => (
+                    {derived.questions.slice(1).map((q, i) => (
                       <li key={i}>{q}</li>
                     ))}
                   </ul>
@@ -377,13 +387,43 @@ export function BriefCard({
         )}
       </div>
       <div className="brief-footer">
-        <button className="review" onClick={review}>
+        <button type="button" className="review" onClick={review}>
           <FileCheck2 />
           {h ? 'रिपोर्ट की समीक्षा करें' : 'Review report'}
         </button>
       </div>
     </section>
   )
+})
+
+function blankHeading(outcome: AnalysisOutcome, dirty: boolean, h: boolean): string {
+  if (outcome === 'cancelled') {
+    return h ? 'Gemini अनुरोध रद्द किया गया' : 'Gemini request cancelled'
+  }
+  if (dirty) return h ? 'स्रोत बदल गए हैं' : 'Sources changed'
+  return h ? 'आपका सारांश' : 'Your incident brief'
+}
+
+function blankDescription(
+  outcome: AnalysisOutcome,
+  dirty: boolean,
+  textCount: number,
+  mediaCount: number,
+  h: boolean,
+): string {
+  if (outcome === 'cancelled') {
+    return h
+      ? 'कोई संदेश या फ़ाइल बाहर नहीं भेजी गई। आगे बढ़ने के लिए विश्लेषण चुनें।'
+      : 'Nothing left this page. Choose Gemini or local text rules to build a brief.'
+  }
+  if (dirty) {
+    return h
+      ? `नई जानकारी के साथ सारांश बनाएँ (${textCount} टेक्स्ट, ${mediaCount} फ़ाइल)।`
+      : `Run analysis to review ${textCount} text source(s) and ${mediaCount} attachment(s).`
+  }
+  return h
+    ? 'एक काल्पनिक संदेश जोड़ें या नमूना चुनें।'
+    : 'Enter a fictional message or try a sample to begin.'
 }
 
 export function Blank({
@@ -429,32 +469,8 @@ export function Blank({
   return (
     <section className="card empty">
       <div className="empty-icon">{dirty ? <MessagesSquare /> : <BookOpen />}</div>
-      <h2>
-        {outcome === 'cancelled'
-          ? h
-            ? 'Gemini अनुरोध रद्द किया गया'
-            : 'Gemini request cancelled'
-          : dirty
-            ? h
-              ? 'स्रोत बदल गए हैं'
-              : 'Sources changed'
-            : h
-              ? 'आपका सारांश'
-              : 'Your incident brief'}
-      </h2>
-      <p>
-        {outcome === 'cancelled'
-          ? h
-            ? 'कोई संदेश या फ़ाइल बाहर नहीं भेजी गई। आगे बढ़ने के लिए विश्लेषण चुनें।'
-            : 'Nothing left this page. Choose Gemini or local text rules to build a brief.'
-          : dirty
-            ? h
-              ? `नई जानकारी के साथ सारांश बनाएँ (${textCount} टेक्स्ट, ${mediaCount} फ़ाइल)।`
-              : `Run analysis to review ${textCount} text source(s) and ${mediaCount} attachment(s).`
-            : h
-              ? 'एक काल्पनिक संदेश जोड़ें या नमूना चुनें।'
-              : 'Enter a fictional message or try a sample to begin.'}
-      </p>
+      <h2>{blankHeading(outcome, dirty, h)}</h2>
+      <p>{blankDescription(outcome, dirty, textCount, mediaCount, h)}</p>
     </section>
   )
 }

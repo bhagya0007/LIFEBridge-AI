@@ -76,85 +76,92 @@ type ErrorLike = {
   customData?: { httpStatus?: number }
 }
 
+type ErrorRule = {
+  kind: GeminiErrorKind
+  match: (
+    e: ErrorLike,
+    code: string,
+    msg: string,
+    status: number | undefined,
+    online: boolean,
+    err: unknown,
+  ) => boolean
+}
+
+const errorRules: ErrorRule[] = [
+  {
+    kind: 'media',
+    match: (_e, code, msg) => mediaErrors.has(msg) || code === 'ai/invalid-content',
+  },
+  {
+    kind: 'timeout',
+    match: (e, code, msg, status) =>
+      e.name === 'AbortError' ||
+      code === 'appCheck/exchange-timeout' ||
+      status === 408 ||
+      status === 504 ||
+      /timeout has expired|timed out|exchange-timeout/i.test(msg),
+  },
+  {
+    kind: 'response',
+    match: (_e, code, msg) =>
+      validationErrors.has(msg) ||
+      code === 'ai/parse-failed' ||
+      code === 'ai/response-error' ||
+      code === 'ai/invalid-schema',
+  },
+  {
+    kind: 'config',
+    match: (_e, code, msg) =>
+      code === 'ai/no-api-key' ||
+      code === 'ai/no-app-id' ||
+      code === 'ai/no-project-id' ||
+      /api[_ ]key[_ ]invalid|api key not valid|no-api-key|no-app-id|no-project-id/i.test(msg),
+  },
+  {
+    kind: 'model',
+    match: (_e, code, msg, status) =>
+      code === 'ai/no-model' ||
+      code === 'ai/api-not-enabled' ||
+      status === 404 ||
+      /model.*not found|not supported for generatecontent|api has not been used|service_disabled|invalid model/i.test(
+        msg,
+      ),
+  },
+  {
+    kind: 'quota',
+    match: (_e, _code, msg, status) =>
+      status === 429 || /resource_exhausted|quota|rate limit|too many requests|\b429\b/i.test(msg),
+  },
+  {
+    kind: 'appcheck',
+    match: (_e, code, msg, status) =>
+      (code.startsWith('appCheck/') && code !== 'appCheck/fetch-network-error') ||
+      status === 401 ||
+      status === 403 ||
+      /app ?check|attestation|debug token|recaptcha|\b401\b|\b403\b/i.test(msg),
+  },
+  {
+    kind: 'network',
+    match: (_e, code, msg, status, online, err) =>
+      !online ||
+      code === 'appCheck/fetch-network-error' ||
+      err instanceof TypeError ||
+      /failed to fetch|networkerror|network request failed|internet disconnected|load failed/i.test(
+        msg,
+      ) ||
+      (code === 'ai/fetch-error' && !status),
+  },
+]
+
 export function classifyGeminiError(err: unknown, online = true): GeminiErrorKind {
   if (err instanceof AppConfigError) return err.kind
   if (err instanceof SyntaxError) return 'response'
-
   const e = (err && typeof err === 'object' ? err : {}) as ErrorLike
   const code = String(e.code || '')
   const msg = String(e.message || '')
   const status = e.customErrorData?.status ?? e.customData?.httpStatus
-
-  if (mediaErrors.has(msg) || code === 'ai/invalid-content') return 'media'
-
-  if (
-    e.name === 'AbortError' ||
-    code === 'appCheck/exchange-timeout' ||
-    status === 408 ||
-    status === 504 ||
-    /timeout has expired|timed out|exchange-timeout/i.test(msg)
-  ) {
-    return 'timeout'
-  }
-
-  if (
-    validationErrors.has(msg) ||
-    code === 'ai/parse-failed' ||
-    code === 'ai/response-error' ||
-    code === 'ai/invalid-schema'
-  ) {
-    return 'response'
-  }
-
-  if (
-    code === 'ai/no-api-key' ||
-    code === 'ai/no-app-id' ||
-    code === 'ai/no-project-id' ||
-    /api[_ ]key[_ ]invalid|api key not valid|no-api-key|no-app-id|no-project-id/i.test(msg)
-  ) {
-    return 'config'
-  }
-
-  if (
-    code === 'ai/no-model' ||
-    code === 'ai/api-not-enabled' ||
-    status === 404 ||
-    /model.*not found|not supported for generatecontent|api has not been used|service_disabled|invalid model/i.test(
-      msg,
-    )
-  ) {
-    return 'model'
-  }
-
-  if (
-    status === 429 ||
-    /resource_exhausted|quota|rate limit|too many requests|\b429\b/i.test(msg)
-  ) {
-    return 'quota'
-  }
-
-  if (
-    (code.startsWith('appCheck/') && code !== 'appCheck/fetch-network-error') ||
-    status === 401 ||
-    status === 403 ||
-    /app ?check|attestation|debug token|recaptcha|\b401\b|\b403\b/i.test(msg)
-  ) {
-    return 'appcheck'
-  }
-
-  if (
-    !online ||
-    code === 'appCheck/fetch-network-error' ||
-    err instanceof TypeError ||
-    /failed to fetch|networkerror|network request failed|internet disconnected|load failed/i.test(
-      msg,
-    ) ||
-    (code === 'ai/fetch-error' && !status)
-  ) {
-    return 'network'
-  }
-
-  return 'unknown'
+  return errorRules.find((r) => r.match(e, code, msg, status, online, err))?.kind ?? 'unknown'
 }
 
 export function describeGeminiError(kind: GeminiErrorKind, h: boolean): string {

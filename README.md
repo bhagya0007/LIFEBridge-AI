@@ -62,7 +62,7 @@ npm audit --omit=dev     # Audit production runtime dependencies
 
 ## What we checked
 
-On Node 24.24.0, all **78 tests** passed, including 11 independent review cases. The default entry bundle measured **102,316 bytes** gzipped. The production dependency audit reported zero known vulnerabilities. [Evaluation and reproduction notes](docs/Evaluation.md) include setup details and test limits.
+On Node 24.24.0, all **79 tests** passed, including 11 independent review cases. The default entry bundle measured **103,032 bytes** gzipped (within the 110,000-byte entry budget). The production dependency audit reported zero known vulnerabilities. [Evaluation and reproduction notes](docs/Evaluation.md) include setup details and test limits.
 
 | Scenario | Behaviour checked |
 |---|---|

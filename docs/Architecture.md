@@ -17,18 +17,25 @@ The primary user is an adult who received a crisis message or witnessed an incid
 
 | Module | Responsibility |
 |---|---|
-| src/main.tsx | Language toggle, dialog routing, toast state, and lazy-import bundle boundaries (`ready` / `portable` dead-code elimination). |
+| src/main.tsx | DOM root mount (`createRoot`) and dev-only App Check debug / QA hotkey (`Alt+Q`) bootstrap. |
+| src/App.tsx | Memoized top-level workspace container, language toggle, modal routing, toast state, and lazy AI bundle gate. |
+| src/samples.ts | Five fictional bilingual (`EN`/`HI`/`Hinglish`) sample workspace fixtures (`School flood`, `Road accident`, etc.). |
 | src/session.ts | Framework-free analysis controller (`createAnalysisController`), `AbortController` sequence-ID race cancellation across edits/resets, mixed fallback vs. media-only state resets, and `writeClipboard`. |
 | src/config.ts | Pure Firebase Web environment readiness and localhost-only App Check debug host checks. |
-| src/aiError.ts | Safe bilingual classifier masking SDK internals, tokens, and network/quota/timeout details. |
-| src/Sources.tsx | Reporting role, text fields, pre-selection container-header/size checks (`inspectMedia`), attachment removal focus recovery, and object URL cleanup. |
+| src/aiError.ts | Rule-driven bilingual error classifier masking SDK internals, tokens, and network/quota/timeout details. |
+| src/Sources.tsx | Memoized inputs, stable `WeakMap` attachment keys, `decoding="async"` previews, pre-selection `inspectMedia` checks, attachment removal focus recovery, and object URL cleanup. |
 | src/validation.ts | Source identity/ID bounds (`buildSourcePlan`), schema validation (`validate`), media container header checks (`inspectMedia`), and non-overwriting model+local assembly (`assemble`). |
-| src/parser.ts | Generalized EN/HI/Hinglish clause parsing for negation, replacements vs. conflicts, cities, counts, and temporal markers. |
+| src/patterns.ts | Precompiled module-scope EN/HI/Hinglish regex matchers, gate/location/count extractors, and claim types (`Fact`, `InjuryClaim`, `SourceMeta`). |
+| src/parser.ts | Modular sentence/clause scanner for negation, replacements vs. conflicts, injury scoping, and temporal attribution (`analyzeMessage`). |
+| src/combine.ts | Multi-source aggregation, conflict/chronology resolution, and reviewed `resources` / `recommended` filter (`combine`, `localBrief`). |
+| src/narrative.ts | Concise localized titles, summaries, warnings, assessment rationales, missing details, and prioritized follow-up questions. |
+| src/drafts.ts | Per-source evidence item builder (`evidenceItems`), context-aware Next steps planner (`actionPlan`), and privacy-filtered draft formatter (`draft`). |
+| src/report.ts | Clean public reporting facade re-exporting core aggregation and narrative APIs with an acyclic module graph. |
 | src/gemini.ts | Optional lazy-loaded AI gateway, safety instructions, response schema and per-source extraction. |
-| src/report.ts | Deterministic fallback, conflict checks, brief generation and reviewed service list. |
-| src/BriefCard.tsx | Summary, evidence and next steps. |
-| src/Panels.tsx | Native dialogs, confirmation, private editing and shareable exports. |
-| src/Scene.tsx and src/style.css | Decorative SVG, local fonts, responsive and print layouts. |
+| src/BriefCard.tsx | Memoized incident brief tabs (Summary, Evidence, Next steps) and clarification input with shallow helpers. |
+| src/Directory.tsx | Memoized reviewed emergency helpline and official portal directory. |
+| src/Panels.tsx | Native dialogs, confirmation, lazy-memoized private editing, and shareable report exports. |
+| src/Scene.tsx and src/style.css | Memoized decorative SVG, `unicode-range`-scoped variable fonts, responsive and print layouts. |
 | src/quality.ts | Developer-only checks. This module stays out of production. |
 
 ## Activate live Gemini
