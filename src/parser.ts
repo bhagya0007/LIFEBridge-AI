@@ -52,7 +52,7 @@ export type ParsedMessage = {
 }
 
 export const cities: Record<string, RegExp> = {
-  Ghaziabad: /\bghaziabad\b|ग[़]?ाज[़]?ियाबाद/i,
+  Ghaziabad: /\bghaziabad\b|ग[़]?ा[जज़][़]?ियाबाद/i,
   Delhi: /\bdelhi\b|दिल्ली/i,
   Noida: /\bnoida\b|नोएडा/i,
   Mumbai: /\bmumbai\b|मुंबई/i,
@@ -196,9 +196,15 @@ export function normalizeInput(text: string): string {
     .toLowerCase()
 }
 
-/** Split text into independent clauses for polarity and location parsing. */
+/** Split text into independent clauses while keeping numeric ranges ("3 and 5") intact. */
 export function splitClauses(normalized: string): string[] {
-  return normalized
+  const numTok =
+    '(?:\\d{1,4}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|एक|दो|तीन|चार|पाँच|पांच|छह|सात|आठ|नौ|दस|ek|teen|char|chaar|paanch|panch)'
+  const preservedRanges = normalized.replace(
+    new RegExp(`(${numTok})\\s+(?:and|aur|और)\\s+(?=${numTok}\\b)`, 'giu'),
+    '$1 / ',
+  )
+  return preservedRanges
     .split(
       /[।.!?\n;]+|,|\s+(?:and|but|while|whereas|however|although|though|aur|lekin|par|magar|jabki|और|लेकिन|पर|मगर|जबकि)\s+/u,
     )
@@ -283,9 +289,13 @@ export function extractLocations(clauses: string[]): { scenes: string[]; senders
         if (isNegatedCity) continue
 
         const isSender =
-          /(?:i am|i['’]m|i live|i am calling|i['’]m calling|calling|reporting|based|currently|staying|sender(?: is)?)\s+(?:in|from|at|near)$|(?:main|मैं|hum|हम|mera ghar|मेरा घर)$/.test(
+          /^(?:from|sender|reporting\s+from|calling\s+from|main|मैं|hum|हम|mera\s+ghar|मेरा\s+घर)\s*$/i.test(
             before,
           ) ||
+          /(?:^|[\s:(])(?:i\s+am|i['’]?m|we\s+are|i\s+live|i\s+am\s+calling|i['’]?m\s+calling|calling|reporting|sending|speaking|writing|located|living|based|currently|presently|staying|safe|sitting|sender(?:\s+is)?|reporter(?:\s+is)?)\s+(?:in|from|at|near)$/i.test(
+            before,
+          ) ||
+          /(?:main|मैं|hum|हम|mera ghar|मेरा घर)$/i.test(before) ||
           /^\s*(?:mein hoon|mein hun|me hoon|me hun|mein hain|se bol raha|se bol rahi|se hoon|se hun|में हूँ|में हूं|में हैं|से बोल रहा|से बोल रही|से हूँ)/i.test(
             after,
           )
@@ -411,7 +421,7 @@ export function extractCounts(clauses: string[]): string[] {
   }
 
   const rangeRe = new RegExp(
-    `([\\p{L}\\p{M}\\d]+)\\s*(?:or|to|ya|या|-|–)\\s*([\\p{L}\\p{M}\\d]+)\\s+(${peopleNounPattern.source})`,
+    `([\\p{L}\\p{M}\\d]+)\\s*(?:or|to|ya|या|\\/|[-–])\\s*([\\p{L}\\p{M}\\d]+)\\s+(${peopleNounPattern.source})`,
     'giu',
   )
   const singleRe = new RegExp(`([\\p{L}\\p{M}\\d]+)\\s+(${peopleNounPattern.source})`, 'giu')

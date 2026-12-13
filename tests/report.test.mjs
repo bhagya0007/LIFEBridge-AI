@@ -1286,3 +1286,28 @@ test('Phase 6: purely historical trapped alerts stay Needs review, and Gemini as
   assert.equal(multiClauseMedical.noInjuryReport, true)
   assert.equal(multiClauseMedical.urgent, true)
 })
+
+test('Phase 6 judge robustness: sender phrasing variants, numeric ranges with and, Unicode nukta, and punctuation repeats', () => {
+  const fromPrefix = localBrief(['From Ghaziabad: people trapped near school in Delhi.'])
+  assert.equal(fromPrefix.sender, 'Ghaziabad')
+  assert.equal(fromPrefix.scene, 'Delhi')
+
+  const safeSender = localBrief(['I am safe in Ghaziabad. Water is rising at the Delhi school.'])
+  assert.equal(safeSender.sender, 'Ghaziabad')
+  assert.equal(safeSender.scene, 'Delhi')
+
+  const rangeAnd = localBrief(['Between 3 and 5 children are stranded near the school.'])
+  assert.deepEqual(rangeAnd.counts, ['3', '5'])
+  assert.equal(rangeAnd.conflict, true)
+
+  const precomposedHindi = localBrief(['मैं गा\u095Bियाबाद से हूँ। दिल्ली स्कूल के पास बाढ़ है।'])
+  assert.equal(precomposedHindi.sender, 'Ghaziabad')
+  assert.equal(precomposedHindi.scene, 'Delhi')
+
+  const punctRepeat = localBrief([
+    'Two people trapped near bridge.',
+    'Two people trapped near bridge',
+  ])
+  assert.equal(punctRepeat.repeated, true)
+  assert.deepEqual(punctRepeat.counts, ['2'])
+})

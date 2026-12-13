@@ -75,7 +75,16 @@ export function combine(facts: Fact[], messages: string[], metas: SourceMeta[] =
     (blocked && hasNegBlocked) ||
     (kinds.includes('flood') && hasNegFlood)
 
-  const cleaned = messages.map((m) => m.trim().toLowerCase().replace(/\s+/g, ' ')).filter(Boolean)
+  const cleaned = messages
+    .map((m) =>
+      m
+        .trim()
+        .toLowerCase()
+        .replace(/\s+/g, ' ')
+        .replace(/[.।!?,;:'"’”]+$/g, '')
+        .trim(),
+    )
+    .filter(Boolean)
 
   // Determine chronological gate roles strictly from explicit replacement text or multi-message correction.
   let originalGate = metas.map((m) => m.originalGate).find(Boolean) || ''
