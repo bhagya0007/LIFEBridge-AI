@@ -110,11 +110,26 @@ function createModel(app: FirebaseApp) {
   )
 }
 
-function encode(file: File) {
+function encode(file: File, signal?: AbortSignal) {
   return new Promise<string>((ok, fail) => {
+    if (signal?.aborted) {
+      fail(new DOMException('Aborted', 'AbortError'))
+      return
+    }
     const r = new FileReader()
-    r.onerror = () => fail(Error('Could not read file'))
-    r.onload = () => ok(String(r.result).split(',')[1])
+    const onAbort = () => {
+      r.abort()
+      fail(new DOMException('Aborted', 'AbortError'))
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+    r.onerror = () => {
+      signal?.removeEventListener('abort', onAbort)
+      fail(Error('Could not read file'))
+    }
+    r.onload = () => {
+      signal?.removeEventListener('abort', onAbort)
+      ok(String(r.result).split(',')[1])
+    }
     r.readAsDataURL(file)
   })
 }
@@ -155,7 +170,7 @@ export async function analyze(
         type: 'inlineData',
         inlineData: {
           mimeType: a.file.type === 'audio/x-wav' ? 'audio/wav' : a.file.type,
-          data: await encode(a.file),
+          data: await encode(a.file, signal),
         },
       },
     )

@@ -664,7 +664,7 @@ function scanClaims(clauses: string[], isStale: boolean): ClaimScan {
       if (!negated) missingPositive = true
     }
 
-    if (!noInjuryReport) {
+    if (!noInjuryPattern.test(clause)) {
       const medicalMatch = clause.match(medicalPattern)
       if (medicalMatch) {
         const { negated } = isNegatedAround(clause, medicalMatch.index ?? 0, medicalMatch[0].length)
@@ -679,19 +679,25 @@ function scanClaims(clauses: string[], isStale: boolean): ClaimScan {
     }
   }
 
-  const kind: Kind = offerPositive
-    ? 'offer'
-    : reliefPositive
-      ? 'relief'
+  const hasActiveEmergency =
+    trapped || rising || collisionPositive || missingPositive || medicalPositive
+  const postFloodRelief = statusChanged && !rising && !trapped && reliefPositive
+  const kind: Kind =
+    offerPositive && !hasActiveEmergency
+      ? 'offer'
       : collisionPositive
         ? 'collision'
         : missingPositive
           ? 'missing'
-          : floodPositive
-            ? 'flood'
-            : medicalPositive
-              ? 'medical'
-              : 'other'
+          : postFloodRelief
+            ? 'relief'
+            : floodPositive
+              ? 'flood'
+              : medicalPositive
+                ? 'medical'
+                : reliefPositive
+                  ? 'relief'
+                  : 'other'
 
   return {
     kind,
@@ -728,11 +734,17 @@ export function analyzeMessage(text: string, id: number): ParsedMessage {
     counts.length > 1 ||
     locations.scenes.length > 1
 
-  const urgent =
-    claims.trapped ||
+  const hasCurrentUpdate =
     claims.rising ||
-    ['collision', 'medical', 'missing'].includes(claims.kind) ||
-    claims.immediateDanger
+    /\b(?:right now|currently|still trapped|still stuck|still rising|abhi bhi)\b|अभी (?:भी|बढ़)|ताज़ा/i.test(
+      normalized,
+    )
+  const urgent =
+    (!temporal.stale || hasCurrentUpdate) &&
+    (claims.trapped ||
+      claims.rising ||
+      ['collision', 'medical', 'missing'].includes(claims.kind) ||
+      claims.immediateDanger)
 
   const fact: Fact = {
     id,

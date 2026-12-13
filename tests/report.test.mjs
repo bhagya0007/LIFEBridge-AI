@@ -1232,3 +1232,57 @@ test('Phase 4: superseded async requests cannot overwrite newer results, labels,
   assert.equal(st.outcome, 'gemini')
   assert.equal(st.errorKind, null)
 })
+
+test('Phase 6: active flood with water need stays urgent flood, while post-flood supply stays relief', () => {
+  const mixed = localBrief([
+    'Floodwater is rising near Gate 2 of a school in Delhi. Three children are trapped and we need drinking water bottles.',
+  ])
+  assert.equal(mixed.kind, 'flood')
+  assert.equal(mixed.trapped, true)
+  assert.equal(mixed.rising, true)
+  assert.equal(mixed.needsWater, true)
+  assert.equal(mixed.urgent, true)
+  assert.ok(recommended(mixed).some((r) => r.number === '1077'))
+  assert.ok(recommended(mixed).some((r) => r.origin === 'NDMA Sachet'))
+
+  const postFloodRelief = localBrief([
+    'Floodwater receded and the road cleared, we need drinking water bottles at camp.',
+  ])
+  assert.equal(postFloodRelief.statusChanged, true)
+  assert.equal(postFloodRelief.rising, false)
+  assert.equal(postFloodRelief.needsWater, true)
+  assert.equal(postFloodRelief.kind, 'relief')
+  assert.ok(recommended(postFloodRelief).some((r) => r.origin === 'Goonj Rahat'))
+})
+
+test('Phase 6: purely historical trapped alerts stay Needs review, and Gemini assemble preserves polarity conflicts', () => {
+  const oldTrapped = localBrief([
+    'Yesterday three children were trapped near the school. This is an old alert.',
+  ])
+  assert.equal(oldTrapped.stale, true)
+  assert.equal(oldTrapped.trapped, true)
+  assert.equal(oldTrapped.urgent, false)
+  assert.match(urgencyReason(oldTrapped, false), /past or outdated/i)
+
+  const oldPlusLive = localBrief([
+    'Yesterday water rose at Gate 3. Right now 3 children are still trapped at Gate 5.',
+  ])
+  assert.equal(oldPlusLive.stale, true)
+  assert.equal(oldPlusLive.trapped, true)
+  assert.equal(oldPlusLive.urgent, true)
+
+  const assembledConflict = assemble(
+    [{ ...empty(1), kind: 'flood', rising: true, urgent: true, gate: '2', gates: ['2'] }],
+    ['Water is rising at Gate 2. Another message says water is not rising.'],
+    [1],
+  )
+  assert.equal(assembledConflict.polarityConflict, true)
+  assert.match(warning(assembledConflict, false), /conflict on whether hazards/i)
+
+  const multiClauseMedical = localBrief([
+    'No injuries at Gate 2. At Gate 4 one person is injured after a road crash.',
+  ])
+  assert.equal(multiClauseMedical.kind, 'collision')
+  assert.equal(multiClauseMedical.noInjuryReport, true)
+  assert.equal(multiClauseMedical.urgent, true)
+})

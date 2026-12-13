@@ -156,10 +156,10 @@ export function assemble(raw: unknown, messages: string[], ids: number[]) {
       counts: fact.counts,
       places: fact.detail ? [fact.detail] : meta.places,
       temporalRefs: meta.temporalRefs,
-      negatedRising: !fact.rising && !fact.statusChanged && meta.negatedRising,
-      negatedTrapped: !fact.trapped && meta.negatedTrapped,
-      negatedBlocked: !fact.blocked && meta.negatedBlocked,
-      negatedFlood: fact.kind !== 'flood' && meta.negatedFlood,
+      negatedRising: !fact.statusChanged && meta.negatedRising,
+      negatedTrapped: meta.negatedTrapped,
+      negatedBlocked: meta.negatedBlocked,
+      negatedFlood: meta.negatedFlood,
     })
   }
   return combine(facts, messages, metas)

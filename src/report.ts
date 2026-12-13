@@ -132,7 +132,7 @@ export function combine(facts: Fact[], messages: string[], metas: SourceMeta[] =
     scene: scenes.length === 1 ? scenes[0] : '',
     sender: senders.length === 1 ? senders[0] : '',
     repeated: unique(cleaned).length < cleaned.length,
-    urgent: some('urgent') || trapped || rising,
+    urgent: some('urgent') || rising || facts.some((f) => f.trapped && !f.stale),
     rising,
     trapped,
     children: some('children'),

@@ -46,10 +46,10 @@ npm audit --omit=dev     # Audit production runtime dependencies
 
 ## Measured local results & current verification status
 
-Automated checks and isolated unconfigured builds measured on disk (`58` passed, `0` failed, `0` skipped in `node --test`; `0` vulnerabilities in `npm audit --omit=dev`):
+Automated checks and isolated unconfigured builds measured on disk (`60` passed, `0` failed, `0` skipped in `node --test`; `0` vulnerabilities in `npm audit --omit=dev`; `97,997` bytes initial JS gzip within the `110,000`-byte entry budget):
 
-- **Simulated vs. measured status:** An earlier text test exposed reversed gate chronology (`Gate 5` before `Gate 3`); the chronology fix passed simulated unit tests across EN/HI/Hinglish and mock Gemini variations (`tests/report.test.mjs`). An earlier image run (`LB-13`) showed `Local draft` where exact failure stage screenshots were unavailable; source-planned request/abort isolation (`src/session.ts`), mixed vs. media-only fallback notices, and `LB-15` failure-matrix mocks passed automated tests. Accessibility checks (`Alt+Q` / `axe-core`) passed `21` rules with `0` automatic violations across `1280×800`, `640×400` (`200%` zoom eq.), scrolled `390×844`, and `320×568` (EN & HI) after removing narrow-viewport sticky-header overlap.
-- **Unverified checks (not run in Phase 4/5):** Latest end-to-end live Gemini text and image/audio extractions, hosted App Check token verification, physical OS Print/PDF rendering, and native screen-reader walkthroughs remain unverified.
+- **Simulated vs. measured status:** An earlier text test exposed reversed gate chronology (`Gate 5` before `Gate 3`); the chronology fix passed simulated unit tests across EN/HI/Hinglish and mock Gemini variations (`tests/report.test.mjs`). An earlier image run (`LB-13`) showed `Local draft` where exact failure stage screenshots were unavailable; source-planned request/abort isolation (`src/session.ts`), mixed vs. media-only fallback notices, `FileReader` abort handling, active-emergency category priority over co-occurring water needs, historical trapped de-escalation, and `LB-15` failure-matrix mocks passed automated tests. Accessibility checks (`Alt+Q` / `axe-core`) passed `19`–`21` rules with `0` automatic violations across EN & HI (`1280×800`, `640×400`, `390×844`, `320×568`), and audio/layout reflow verified cleanly across `320px` through `1440px`.
+- **Unverified checks (not run in Phases 4–6):** Latest end-to-end live Gemini text and image/audio extractions, hosted App Check token verification, Lighthouse CLI run, physical OS Print/PDF rendering, and native screen-reader walkthroughs remain unverified.
 
 ### Isolated local screenshots (`Local draft`, AI disabled)
 
