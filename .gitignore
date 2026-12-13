@@ -1,0 +1,10 @@
+node_modules/
+dist/
+portable/
+.env*
+!.env.example
+*.log
+.vercel/
+coverage/
+*.zip
+.DS_Store
